@@ -31,6 +31,7 @@ jobs:
           # Homebrew 6 requiere confiar explicitamente en formulas de taps externos.
           # Confiar solo en MongoDB Community 8.0, no en todo el tap.
           brew trust --formula mongodb/brew/mongodb-community@8.0
+          brew trust --formula mongodb/brew/mongodb-database-tools
           brew install mongodb-community@8.0 mongosh mongo-cxx-driver postgresql@17 libpqxx ffmpeg
           echo "$(brew --prefix mongodb-community@8.0)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix postgresql@17)/bin" >> "$GITHUB_PATH"
