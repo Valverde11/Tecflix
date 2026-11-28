@@ -67,12 +67,23 @@ no_writable_session() {
 wait_for 1 sync_count
 wait_for yes sync_node
 old=$(primary_node)
-sql -c 'CREATE DATABASE tecflix_v2'
+# Mantener la creacion del esquema en un mismo primario: la seleccion
+# multihost puede cambiar de nodo durante el arranque de Patroni.
+primary_index=$(( ${old#pg} - 1 ))
+bootstrap_port="${pg_ports[$primary_index]}"
+bootstrap_sql() {
+    PGHOST=127.0.0.1 PGPORT="$bootstrap_port" sql "$@"
+}
+echo "Inicializando tecflix_v2 en $old (puerto $bootstrap_port)"
+bootstrap_sql -c 'CREATE DATABASE tecflix_v2'
 export PGDATABASE=tecflix_v2
-sql -f infraestructure/postgres-v2/init/001_schema.sql -f infraestructure/postgres-v2/init/002_quota_transaction.sql
-sql -c "INSERT INTO users (username,username_key,email,email_key,password_hash,salt,created_at)
+wait_for tecflix_v2 bootstrap_sql -c 'SELECT current_database()'
+bootstrap_sql -f infraestructure/postgres-v2/init/001_schema.sql -f infraestructure/postgres-v2/init/002_quota_transaction.sql
+bootstrap_sql -c "INSERT INTO users (username,username_key,email,email_key,password_hash,salt,created_at)
         VALUES ('laboratorio','laboratorio','lab@example.test','lab@example.test',
                 decode(repeat('00',32),'hex'),decode(repeat('00',16),'hex'),0)"
+# Volver a la conexion multihost, usada para las pruebas de failover.
+wait_for tecflix_v2 sql -c 'SELECT current_database()'
 wait_for '400|f' sql -c "SELECT used_bytes, already_applied FROM apply_quota_operation(1,'lab-reserve',400)"
 "${compose[@]}" stop etcd3
 if [[ ${1:-} == "--graceful" ]]; then
