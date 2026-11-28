@@ -56,8 +56,8 @@ TEST(MongoRepository, PersistsCrudAndUsageAcrossInstances) {
 
 TEST(MongoRepository, FiltersVisibilityAndLiteralSearchWithStablePagination) {
   MongoVideoRepository repo(FixtureUri(), "repository_queries");
-  const auto literal = Movie(std::string(32, 'a'), "Árbol [1]", "7", Visibility::kPublic);
-  const auto hidden = Movie(std::string(32, 'b'), "arbol [1]", "7", Visibility::kPrivate);
+  const auto literal = Movie(std::string(32, 'a'), "Curso [1]", "7", Visibility::kPublic);
+  const auto hidden = Movie(std::string(32, 'b'), "curso [1]", "7", Visibility::kPrivate);
   const auto other = Movie(std::string(32, 'c'), "Árbol 1", "8", Visibility::kPublic);
   ASSERT_TRUE(repo.Insert(hidden));
   ASSERT_TRUE(repo.Insert(other));

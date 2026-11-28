@@ -125,7 +125,7 @@ if(BUILD_TESTING AND UNIX)
 endif()
 
 if(BUILD_TESTING AND NOT WIN32 AND CMAKE_CXX_FLAGS MATCHES "-fprofile-instr-generate")
-    set_source_files_properties(tests/streaming_test_entry.cpp PROPERTIES
+    set_source_files_properties(tests/quota_client_tests.cpp PROPERTIES
         COMPILE_OPTIONS "-fno-profile-instr-generate;-fno-coverage-mapping")
     foreach(target streaming-auth-tests quota-client-tests upload-record-store-tests
                    streaming-quota-integration-tests)

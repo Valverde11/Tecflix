@@ -22,7 +22,7 @@ class CatalogError : public std::runtime_error {
 
   Kind kind() const { return kind_; }
   // Código estable para el cliente, por ejemplo "video_not_found".
-  const std::string& code() const { return code_; }
+  const std::string& code() const;
   int HttpStatus() const;
 
   static CatalogError Invalid(const std::string& code, const std::string& message);

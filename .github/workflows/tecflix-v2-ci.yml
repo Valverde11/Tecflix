@@ -49,6 +49,26 @@ jobs:
           done
           bash scripts/tecflix_v2_cpp_coverage.sh build/v2/users build/v2/metadata build/v2/streaming
           python3 -m unittest discover -s tests -p 'test_tecflix_v2_tools.py'
+      # Los ejecutables se publican separadamente de la validacion de pruebas.
+      # Un artefacto disponible NO implica que el workflow haya terminado verde.
+      - name: Package macOS executables
+        if: always()
+        shell: bash
+        run: |
+          if [[ -x build/v2/users/user-service &&
+                -x build/v2/metadata/metadata-service &&
+                -x build/v2/streaming/tecflix-api ]]; then
+            bash scripts/tecflix_v2_package_ci.sh
+          else
+            echo "::notice::Algun binario no existe; se omite el paquete"
+          fi
+      - name: Upload downloadable macOS executables
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tecflix-v2-macos-instrumented
+          path: dist/tecflix-v2-darwin-*.tar.gz
+          if-no-files-found: warn
       - name: Web build and coverage
         working-directory: Aplicacion_Web
         run: |
@@ -79,7 +99,13 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: tecflix-v2-cpp-coverage
-          path: build/v2/*/coverage.txt
+          path: |
+            build/v2/users/coverage.txt
+            build/v2/users/coverage.json
+            build/v2/metadata/coverage.txt
+            build/v2/metadata/coverage.json
+            build/v2/streaming/coverage.streaming.aislada.txt
+            build/v2/streaming/coverage.streaming.aislada.lcov
           if-no-files-found: warn
   postgres-ha:
     runs-on: ubuntu-latest

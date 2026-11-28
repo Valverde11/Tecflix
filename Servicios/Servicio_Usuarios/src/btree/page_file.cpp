@@ -32,6 +32,8 @@ PageFile::PageFile(const std::filesystem::path& path, std::uint32_t degree)
   }
 }
 
+std::uint64_t PageFile::PageCount() const { return page_count_; }
+
 void PageFile::SetRootPage(std::uint64_t page) {
   RequireNodePage(page);
   root_page_ = page;

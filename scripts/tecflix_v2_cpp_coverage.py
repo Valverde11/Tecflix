@@ -67,7 +67,16 @@ def main():
     builds = [Path(arg).resolve() for arg in sys.argv[1:]]
     if len(builds) != len(APPLICATIONS):
         raise SystemExit("Uso: BUILD_USUARIOS BUILD_METADATA BUILD_STREAMING")
-    passed = [measure(build, app) for build, app in zip(builds, APPLICATIONS)]
+    passed = []
+    for build, app in zip(builds, APPLICATIONS):
+        if app == "tecflix-api":
+            # Las pruebas de streaming comparten funciones header-only de JSON.
+            # Perfiles independientes evitan mezclar sus contadores LLVM.
+            isolated = Path(__file__).with_name("tecflix_streaming_cobertura_aislada.py")
+            subprocess.run([sys.executable, str(isolated), str(build)], check=True)
+            passed.append(True)  # El script aislado falla si cobertura < 90 %.
+        else:
+            passed.append(measure(build, app))
     return 0 if all(passed) else 1
 
 

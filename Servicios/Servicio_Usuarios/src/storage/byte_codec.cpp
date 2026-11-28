@@ -13,6 +13,8 @@ constexpr std::uint64_t kByteMask = 0xFF;
 
 }  // namespace
 
+const Bytes& ByteWriter::Data() const { return bytes_; }
+
 void ByteWriter::WriteUint8(std::uint8_t value) { bytes_.push_back(value); }
 
 void ByteWriter::WriteUint32(std::uint32_t value) {
