@@ -32,6 +32,8 @@ jobs:
           # Confiar solo en MongoDB Community 8.0, no en todo el tap.
           brew trust --formula mongodb/brew/mongodb-community@8.0
           brew trust --formula mongodb/brew/mongodb-database-tools
+          brew tap mongodb/brew
+          brew trust mongodb/brew
           brew install mongodb-community@8.0 mongosh mongo-cxx-driver postgresql@17 libpqxx ffmpeg
           echo "$(brew --prefix mongodb-community@8.0)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix postgresql@17)/bin" >> "$GITHUB_PATH"
