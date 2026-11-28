@@ -58,11 +58,12 @@ struct RunningServer {
     httplib::Server server;
     std::thread thread;
     int port;
-    explicit RunningServer(tecflix::VideoService& service) {
-        service.register_routes(server);
+    explicit RunningServer(tecflix::VideoService& service, std::string origin = {}) {
+        service.register_routes(server, std::move(origin));
         port = server.bind_to_any_port("127.0.0.1");
         if (port <= 0) throw std::runtime_error("Could not bind HTTP test server");
         thread = std::thread([this] { server.listen_after_bind(); });
+        server.wait_until_ready();
     }
     ~RunningServer() {
         server.stop();
@@ -88,11 +89,33 @@ int main() {
         const tecflix::auth::JwtValidator validator(kSecret, [] { return 1700000000; });
         tecflix::VideoService videos(temp.path / "videos", 1,
                                     tecflix::FfmpegTranscoder(fake_ffmpeg.string()), validator);
-        RunningServer running(videos);
+        std::atomic<bool> recorded{false};
+        videos.EnableMetrics([&](const std::string& method, const std::string& route,
+                                 int code, double seconds) {
+            if (method == "GET" && route == "/health" && code == 200 && seconds >= 0) {
+                recorded = true;
+            }
+            throw std::runtime_error("Collector unavailable");
+        });
+        RunningServer running(videos, "http://localhost:5174");
         httplib::Client client("127.0.0.1", running.port);
         client.set_read_timeout(5);
 
         require(status(client.Get("/health"), "health") == 200, "GET /health: 200");
+        for (int attempt = 0; !recorded && attempt < 100; ++attempt) {
+            std::this_thread::sleep_for(10ms);
+        }
+        require(recorded, "A failing metrics recorder still observes successful HTTP requests");
+        const auto allowed = client.Options("/api/videos", {{"Origin", "http://localhost:5174"}});
+        require(status(allowed, "allowed origin") == 204 &&
+                    allowed->get_header_value("Access-Control-Allow-Origin") == "http://localhost:5174",
+                "Configured browser origin receives preflight headers");
+        require(status(client.Options("/api/videos", {{"Origin", "http://localhost:5173"}}),
+                       "denied origin") == 403, "A different origin is rejected");
+        require(status(client.Post("/api/videos", bearer(kTokenA), "plain", "text/plain"),
+                       "wrong content type") == 415, "Upload rejects unsupported content types");
+        require(status(client.Post("/api/videos", bearer(kTokenA), "", "application/octet-stream"),
+                       "empty upload") == 400, "Upload rejects empty videos");
         const std::string body("video\0binary\xffpayload", 20);
         require(status(client.Post("/api/videos", body, "application/octet-stream"), "upload without JWT") == 401,
                 "Upload without JWT: 401");
@@ -163,9 +186,12 @@ int main() {
         // private media only by its owner, including HLS segment URLs.
         std::atomic<bool> public_visibility{true};
         std::atomic<bool> mismatched_owner{false};
+        std::atomic<int> bad_metadata{0};
         httplib::Server metadata_server;
         metadata_server.Get(R"(/api/metadata/videos/([a-f0-9]{32}))",
             [&](const httplib::Request& req, httplib::Response& res) {
+                if (bad_metadata == 1) { res.status = 500; return; }
+                if (bad_metadata == 2) { res.set_content("{}", "application/json"); return; }
                 if (!public_visibility &&
                     req.get_header_value("Authorization") != "Bearer " + kTokenA) {
                     res.status = 404; return;
@@ -173,7 +199,8 @@ int main() {
                 res.set_content(nlohmann::json{
                     {"id", req.matches[1].str()},
                     {"owner_id", mismatched_owner ? "2" : "1"},
-                    {"visibility", public_visibility ? "public" : "private"}
+                    {"visibility", bad_metadata == 3 ? "invalid" :
+                        (public_visibility ? "public" : "private")}
                 }.dump(), "application/json");
             });
         const int metadata_port = metadata_server.bind_to_any_port("127.0.0.1");
@@ -223,6 +250,15 @@ int main() {
             require(status(visible_client.Get(path, bearer(kTokenA)), "mismatched owner") == 503,
                     "Metadata owner mismatch is denied");
             mismatched_owner = false;
+            for (int fault : {1, 2, 3}) {
+                bad_metadata = fault;
+                require(status(visible_client.Get(path, bearer(kTokenA)), "bad metadata") == 503,
+                        "Unavailable or invalid metadata fails closed");
+            }
+            bad_metadata = 0;
+            fs::remove(temp.path / "visible-videos" / visible_id / "index.m3u8");
+            require(status(visible_client.Get(hls, bearer(kTokenA)), "missing playlist") == 404,
+                    "A missing playlist produces HTTP 404");
             metadata_server.stop();
             require(status(visible_client.Get(hls, bearer(kTokenA)), "metadata offline") == 503,
                     "Metadata outage fails closed");

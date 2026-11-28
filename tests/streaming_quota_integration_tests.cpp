@@ -15,6 +15,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 namespace {
 using namespace std::chrono_literals;
@@ -59,12 +60,17 @@ struct FakeUsers {
     const std::int64_t quota = 10000;
     std::unordered_map<std::string, std::int64_t> operations;
     std::atomic<bool> lose_next_success{false};
+    std::atomic<int> reject_with{0};
 
     FakeUsers() {
         server.Post(R"(/api/users/([0-9]+)/quota/usage)",
             [this](const httplib::Request& req, httplib::Response& res) {
                 if (req.get_header_value("X-Service-Token") != "test-service-secret") {
                     res.status = 401;
+                    return;
+                }
+                if (const int rejection = reject_with.load()) {
+                    res.status = rejection;
                     return;
                 }
                 const auto body = nlohmann::json::parse(req.body);
@@ -185,6 +191,17 @@ int main() {
                 std::string(6000, 'x'), "application/octet-stream");
             require(status(denied) == 413, "Exceeded quota rejected");
             require(users.usage() == 5000, "Quota rejection did not change usage");
+            for (const auto& [code, error] : std::vector<std::pair<int, std::string>>{
+                     {401, "quota_service_unauthorized"}, {409, "quota_operation_conflict"},
+                     {422, "quota_service_rejected"}}) {
+                users.reject_with = code;
+                const auto rejected = client.Post("/api/videos", bearer(kTokenA), "data",
+                                                  "application/octet-stream");
+                require(status(rejected) == 502 &&
+                            nlohmann::json::parse(rejected->body).at("error") == error,
+                        "Permanent reservation error " + error);
+            }
+            users.reject_with = 0;
             users.lose_next_success = true;
             auto uncertain = client.Post("/api/videos", bearer(kTokenA),
                 std::string(1000, 'y'), "application/octet-stream");
@@ -341,6 +358,77 @@ int main() {
             require(removed, "Pending deletion finishes online without restart");
             require(live_users.usage() == 0 && live_users.operation_count() == 2,
                 "Online deletion recovery does not double-release quota");
+        }
+        {
+            TempDir recovery;
+            FakeUsers charged;
+            auto client = std::make_shared<tecflix::QuotaClient>(
+                "127.0.0.1", charged.port, "test-service-secret");
+            const auto root = recovery.path / "videos";
+            tecflix::UploadRecordStore journal(root);
+            const std::string missing(32, 'a');
+            const std::string failed(32, 'b');
+            const std::string rejected(32, 'c');
+            for (const auto& [id, state] : std::vector<std::pair<std::string, std::string>>{
+                     {missing, "processing"}, {failed, "failed"}, {rejected, "queued"}}) {
+                fs::create_directory(root / id);
+                journal.Save({id, 1, 10, state, "video-" + id + "-reserve",
+                              id == rejected ? "pending" : "applied"});
+                if (id != rejected) {
+                    require(client->Apply(1, "video-" + id + "-reserve", 10).outcome ==
+                                tecflix::QuotaClient::Outcome::applied, "Seed a previously charged upload");
+                }
+            }
+            {
+                // Reject pending reserves, but allow compensation for charges that already committed.
+                tecflix::VideoService videos(root, 1, tecflix::FfmpegTranscoder("/nonexistent"),
+                                            validator, client);
+                require(charged.usage() == 0, "Missing sources are compensated on restart");
+            }
+            for (const auto& record : journal.LoadAll()) {
+                require(record.status == "failed" && record.quota_state == "released",
+                        "Recovered missing-source records are failed, with quota released");
+            }
+            fs::create_directory(root / rejected);
+            journal.Save({rejected, 1, 10, "queued", "video-" + rejected + "-reserve", "pending"});
+            charged.reject_with = 409;
+            {
+                tecflix::VideoService videos(root, 0, tecflix::FfmpegTranscoder("/nonexistent"),
+                                            validator, client);
+            }
+            for (const auto& record : journal.LoadAll()) {
+                if (record.video_id == rejected) {
+                    require(record.status == "failed" && record.quota_state == "denied",
+                            "Permanent recovery rejection is persisted");
+                }
+            }
+        }
+        for (bool charging : {false, true}) {
+            TempDir saturated;
+            FakeUsers users_for_queue;
+            std::shared_ptr<tecflix::QuotaClient> queue_quota;
+            if (charging) {
+                queue_quota = std::make_shared<tecflix::QuotaClient>(
+                    "127.0.0.1", users_for_queue.port, "test-service-secret");
+            }
+            // A paused worker pool makes saturation deterministic.
+            tecflix::VideoService videos(saturated.path, 0, tecflix::FfmpegTranscoder("/nonexistent"),
+                                         validator, queue_quota);
+            RunningStreaming running(videos);
+            httplib::Client client("127.0.0.1", running.port);
+            for (int job = 0; job < 32; ++job) {
+                require(status(client.Post("/api/videos", bearer(kTokenA), "x",
+                                           "application/octet-stream")) == 202, "Queue accepts capacity");
+            }
+            auto rejected = client.Post("/api/videos", bearer(kTokenA), "x",
+                                        "application/octet-stream");
+            require(status(rejected) == 503 &&
+                        nlohmann::json::parse(rejected->body).at("error") == "transcoding_queue_full",
+                    "Full queue rejects an upload");
+            auto records = tecflix::UploadRecordStore(saturated.path).LoadAll();
+            require(records.size() == (charging ? 33 : 32),
+                    "Only a charged rejection keeps its compensation record");
+            if (charging) require(users_for_queue.usage() == 32, "Rejected charge was refunded");
         }
         std::cout << "StreamingQuotaIntegration passed\n";
         return 0;
