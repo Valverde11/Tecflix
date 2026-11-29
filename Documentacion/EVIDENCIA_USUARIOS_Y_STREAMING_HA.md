@@ -1,5 +1,23 @@
 # Evidencia de usuarios y streaming
 
+## NFSv4 aislado · preparación autorizada
+
+El Mac montó el nuevo export privado `/videos` con NFS 4.0 y pasó la prueba individual de escritura, lectura y flock. El extremo del túnel en Ubuntu escucha en loopback. El montaje del segundo cliente requiere autenticación administrativa interactiva. El relevo sigue bloqueado hasta verificar el mismo recurso y exclusión en ambos sentidos. [Configuración, resultados y reversión](../observability/failover-lab/nfs-streaming/README.md).
+
+## Almacenamiento de streaming · 29-11-2026 · `396c1cc`
+
+El Mac comparte `build/v2-streaming-share` por VirtFS. La inspección SSH confirmó que Ubuntu monta 9p en `/mnt/tecflix-streaming-lab` y bindfs en `/mnt/tecflix-streaming-lab-rw`. Según la prueba comunicada por el operador, los dos sistemas intercambian archivos, pero Ubuntu consigue el lock exclusivo mientras macOS todavía lo mantiene. El control falla en BLOCKED. La ruta queda descartada para el relevo.
+
+**Evaluación NFS.** En el Mac está disponible `/sbin/mount_nfs`; `nfsd status` indicó que el servicio no estaba ejecutándose. En Ubuntu no se encontró un montaje NFS, `mount.nfs` o Ganesha en el PATH y la sesión SSH no obtuvo acceso administrativo no interactivo. Tampoco había una imagen de servidor NFS entre las imágenes locales de Docker. No se montó ni verificó un export NFS en este ciclo.
+
+**Siguiente ensayo.** Usar un servidor NFSv4 aislado y un volumen nuevo exclusivo del laboratorio. Restringir el acceso a los dos clientes por la interfaz privada y configurar permisos que permitan a ambos usar el fixture privado. Montar el mismo export como cliente en **ambos** sistemas, incluido el Mac. Mantener intactos el recurso 9p existente y la configuración de los servicios compartidos. Antes de iniciar APIs, ejecutar sobre los dos montajes:
+
+```bash
+python3 scripts/tecflix_v2_share_check.py tecflix@192.168.64.2 "$MONTAJE_NFS_MAC" "$MONTAJE_NFS_UBUNTU"
+```
+
+Se exige salida 0 y exclusión en ambos sentidos. El estado actual es **relevo bloqueado**. Una prueba positiva con ambos clientes conectados habilitaría el ensayo de caída de proceso; promover durante una partición requiere además revocar el acceso de escritura al nodo anterior y confirmar esa revocación. La pérdida del Mac sigue afectando a la VM y al almacenamiento hospedado en él.
+
 ## Aceptación con Ubuntu real en `6db0861`, 28-11-2026
 
 El Mac ejecutó el cliente SSH en modo no interactivo con la clave de host comprobada. El nodo B se identificó como `tecflix-node-b`, Linux aarch64, Ubuntu 26.04.1 LTS, con 2,0 GiB libres al inicio. El repositorio y el paquete de Ubuntu indicaron el mismo commit. La verificación de todos los archivos de `SHA256SUMS` pasó. GitHub Actions completó los jobs `functional`, `postgres-ha` y `linux-arm64`. [Ejecución 7](https://github.com/Valverde11/Tecflix/actions/runs/46206071776)
