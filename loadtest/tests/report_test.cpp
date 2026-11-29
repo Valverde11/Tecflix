@@ -215,7 +215,9 @@ void TestZeroBaselineWritesEmptyPercentageChanges() {
     std::ifstream csv_file(directory / "comparison.csv");
     const std::string csv((std::istreambuf_iterator<char>(csv_file)),
                           std::istreambuf_iterator<char>());
-    Check(csv.find("1,0,2,0,0,0,0,0,") != std::string::npos,
+    Check(csv.find(
+              "1,0,2,0,0,0,0,0.0000,2.0000,0.0000,0.0000,0.0000,"
+              "1.0240,0.0000,16.3840,,") != std::string::npos,
           "CSV conserva resultados cuando la topología baseline no tuvo carga");
 
     std::error_code error;
