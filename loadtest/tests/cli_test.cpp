@@ -33,6 +33,17 @@ void CheckThrowsContaining(const std::function<void()>& action,
     }
 }
 
+void CheckThrowsMessage(const std::function<void()>& action,
+                        const std::string& expected,
+                        const char* description) {
+    try {
+        action();
+        Check(false, description);
+    } catch (const std::invalid_argument& error) {
+        Check(error.what() == expected, description);
+    }
+}
+
 std::vector<std::string> ReadOnlyArguments() {
     return {
         "--single-users-url", "http://127.0.0.1:8081",
@@ -205,6 +216,8 @@ void TestHelpDoesNotRequireArgumentsOrEnvironment() {
     Check(std::string(tecflix::loadtest::CommandLineUsage()).find(
               "LOADTEST_ALLOWED_HOSTS") != std::string::npos,
           "la ayuda explica la allowlist para otros perfiles");
+    Check(ParseCommandLine({"-h"}, {}).show_help,
+          "reconoce -h sin opciones requeridas");
 }
 
 void TestCapacityDefaultsAndAllowedHostList() {
@@ -311,6 +324,108 @@ void TestRejectsInvalidNumericOptionsAndEmptyCredentials() {
         "no negativo", "rechaza máximo p95 negativo");
 }
 
+void TestNumericOptionErrorsAndEmptyEnvironmentMessages() {
+    const auto environment = CompleteEnvironment();
+    auto arguments = ReadOnlyArguments();
+    arguments.insert(arguments.end(), {"--max-vus", "abc"});
+    CheckThrowsMessage(
+        [&] { ParseCommandLine(arguments, environment); },
+        "--max-vus requiere un entero positivo",
+        "informa máximo VUs no numérico");
+
+    arguments = ReadOnlyArguments();
+    arguments.insert(arguments.end(), {"--max-vus", "4294967296"});
+    CheckThrowsMessage(
+        [&] { ParseCommandLine(arguments, environment); },
+        "--max-vus requiere un entero positivo válido",
+        "informa máximo VUs que desborda uint32");
+
+    arguments = ReadOnlyArguments();
+    arguments.insert(arguments.end(), {"--stage-seconds", "1x"});
+    CheckThrowsMessage(
+        [&] { ParseCommandLine(arguments, environment); },
+        "--stage-seconds requiere un entero positivo válido",
+        "rechaza duración con caracteres sobrantes");
+
+    arguments = ReadOnlyArguments();
+    arguments.insert(arguments.end(), {"--cooldown-seconds", "1x"});
+    CheckThrowsMessage(
+        [&] { ParseCommandLine(arguments, environment); },
+        "--cooldown-seconds requiere un entero entre 0 y 300",
+        "rechaza cooldown con caracteres sobrantes");
+
+    arguments = ReadOnlyArguments();
+    arguments.insert(arguments.end(), {"--max-p95-ms", "abc"});
+    CheckThrowsMessage(
+        [&] { ParseCommandLine(arguments, environment); },
+        "--max-p95-ms requiere un número válido no negativo",
+        "informa máximo p95 no numérico");
+
+    auto empty_environment = environment;
+    empty_environment["LOADTEST_PASSWORD"].clear();
+    CheckThrowsMessage(
+        [&] { ParseCommandLine(ReadOnlyArguments(), empty_environment); },
+        "Falta variable requerida: LOADTEST_PASSWORD",
+        "informa password vacío");
+}
+
+void TestRequiredUrlsAndScenarioUrlCombinations() {
+    auto arguments = ReadOnlyArguments();
+    ReplaceOption(arguments, "--single-users-url", "");
+    CheckThrowsMessage(
+        [&] { ParseCommandLine(arguments, CompleteEnvironment()); },
+        "Se requieren --single-users-url, --dual-users-url y --output",
+        "informa URL single vacía");
+
+    for (const auto* option : {"--single-metadata-url",
+                               "--dual-metadata-url",
+                               "--single-streaming-url",
+                               "--dual-streaming-url"}) {
+        arguments = ReadOnlyArguments();
+        ReplaceOption(arguments, option, "");
+        CheckThrowsMessage(
+            [&] { ParseCommandLine(arguments, CompleteEnvironment()); },
+            "read-only requiere URLs single y dual para metadata y streaming",
+            "informa URL requerida de read-only ausente");
+    }
+
+    for (const auto* option : {"--single-streaming-url",
+                               "--dual-streaming-url"}) {
+        arguments = {
+            "--single-users-url", "http://127.0.0.1:8081",
+            "--dual-users-url", "http://127.0.0.1:8181",
+            "--output", "load-tests/results", "--scenario", "login",
+            option, "http://127.0.0.1:8083",
+        };
+        CheckThrowsMessage(
+            [&] { ParseCommandLine(arguments, CompleteEnvironment()); },
+            "login solo acepta URLs del servicio de usuarios",
+            "informa URL de streaming no permitida para login");
+    }
+}
+
+void TestScenarioDefaultsAndExplicitReadOnly() {
+    auto arguments = ReadOnlyArguments();
+    arguments.insert(arguments.end(), {"--scenario", "read-only"});
+    const auto read_only =
+        ParseCommandLine(arguments, CompleteEnvironment());
+    Check(read_only.scenario == tecflix::loadtest::Scenario::read_only_journey,
+          "acepta el escenario explícito read-only");
+
+    arguments = {
+        "--single-users-url", "http://127.0.0.1:8081",
+        "--dual-users-url", "http://127.0.0.1:8181",
+        "--output", "load-tests/results", "--scenario", "login",
+    };
+    auto environment = CompleteEnvironment();
+    environment.erase("LOADTEST_VIDEO_ID");
+    const auto login = ParseCommandLine(arguments, environment);
+    Check(login.max_virtual_users == 10,
+          "usa diez VUs por defecto para login");
+    Check(login.cooldown == std::chrono::seconds(0),
+          "mantiene cooldown cero por defecto fuera de capacity");
+}
+
 }  // namespace
 
 int main() {
@@ -325,6 +440,9 @@ int main() {
     TestCapacityDefaultsAndAllowedHostList();
     TestRejectsInvalidProfilesScenariosAndMissingTargets();
     TestRejectsInvalidNumericOptionsAndEmptyCredentials();
+    TestNumericOptionErrorsAndEmptyEnvironmentMessages();
+    TestRequiredUrlsAndScenarioUrlCombinations();
+    TestScenarioDefaultsAndExplicitReadOnly();
     if (failures != 0) {
         std::cerr << failures << " prueba(s) fallida(s)\n";
         return 1;
