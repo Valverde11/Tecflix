@@ -35,11 +35,7 @@ std::string UtcTimestamp() {
     const auto now = std::chrono::system_clock::now();
     const auto value = std::chrono::system_clock::to_time_t(now);
     std::tm utc{};
-#ifdef _WIN32
-    gmtime_s(&utc, &value);
-#else
     gmtime_r(&value, &utc);
-#endif
     std::ostringstream result;
     result << std::put_time(&utc, "%Y%m%dT%H%M%SZ");
     return result.str();

@@ -49,11 +49,7 @@ endif()
 add_executable(tecflix-loadtest src/main.cpp)
 target_link_libraries(tecflix-loadtest PRIVATE tecflix-loadtest-core)
 
-if(MSVC)
-    target_compile_options(tecflix-loadtest-core PRIVATE /W4 /permissive-)
-else()
-    target_compile_options(tecflix-loadtest-core PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+target_compile_options(tecflix-loadtest-core PRIVATE -Wall -Wextra -Wpedantic)
 
 if(BUILD_TESTING)
     add_executable(tecflix-loadtest-config-tests tests/config_test.cpp)
