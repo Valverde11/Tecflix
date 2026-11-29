@@ -5,9 +5,14 @@
 #include <nlohmann/json.hpp>
 
 #include <atomic>
+#include <chrono>
+#include <functional>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <vector>
 
 namespace {
 
@@ -22,6 +27,17 @@ void Check(bool condition, const char* description) {
     }
 }
 
+void CheckThrowsMessage(const std::function<void()>& action,
+                        const std::string& expected,
+                        const char* description) {
+    try {
+        action();
+        Check(false, description);
+    } catch (const std::exception& error) {
+        Check(error.what() == expected, description);
+    }
+}
+
 class TestServer {
 public:
     explicit TestServer(httplib::Server& server) : server_(server) {
@@ -31,7 +47,9 @@ public:
         server_.wait_until_ready();
     }
 
-    ~TestServer() {
+    ~TestServer() { Stop(); }
+
+    void Stop() {
         server_.stop();
         if (thread_.joinable()) thread_.join();
     }
@@ -61,6 +79,21 @@ httplib::Response& JsonResponse(httplib::Response& response, int status,
 struct FakeTecflix {
     std::atomic<std::uint64_t> login_requests{0};
     std::atomic<bool> reject_logins{false};
+    std::string login_token = "test-token";
+    json login_user_id = 42;
+    int metadata_list_status = 200;
+    int metadata_detail_status = 200;
+    int streaming_status = 200;
+    std::string streaming_body = R"({"status":"ready"})";
+    int manifest_status = 200;
+    std::string manifest_body =
+        "#EXTM3U\n#EXTINF:1,\nsegments/segment_00000.ts\n#EXT-X-ENDLIST\n";
+    std::atomic<int> users_me_delay_ms{0};
+    std::atomic<int> quota_delay_ms{0};
+    std::atomic<int> metadata_list_delay_ms{0};
+    std::atomic<int> metadata_detail_delay_ms{0};
+    std::atomic<int> streaming_status_delay_ms{0};
+    std::atomic<int> manifest_delay_ms{0};
     httplib::Server users;
     httplib::Server metadata;
     httplib::Server streaming;
@@ -82,10 +115,13 @@ struct FakeTecflix {
                 return;
             }
             JsonResponse(response, 200,
-                         {{"token", "test-token"}, {"user", {{"id", 42}}}});
+                         {{"token", login_token},
+                          {"user", {{"id", login_user_id}}}});
         });
-        users.Get("/api/users/me", [](const httplib::Request& request,
-                                     httplib::Response& response) {
+        users.Get("/api/users/me", [this](const httplib::Request& request,
+                                          httplib::Response& response) {
+            std::this_thread::sleep_for(
+                std::chrono::milliseconds(users_me_delay_ms.load()));
             JsonResponse(response,
                          request.get_header_value("Authorization") ==
                                  "Bearer test-token"
@@ -94,7 +130,9 @@ struct FakeTecflix {
                          {{"id", 42}});
         });
         users.Get("/api/users/42/quota",
-                  [](const httplib::Request&, httplib::Response& response) {
+                  [this](const httplib::Request&, httplib::Response& response) {
+                      std::this_thread::sleep_for(
+                          std::chrono::milliseconds(quota_delay_ms.load()));
                       JsonResponse(response, 200,
                                    {{"quotaBytes", 1000}, {"usedBytes", 10}});
                   });
@@ -103,28 +141,37 @@ struct FakeTecflix {
 
     httplib::Server& ConfigureMetadata() {
         metadata.Get("/api/metadata/videos",
-                     [](const httplib::Request&, httplib::Response& response) {
-                         JsonResponse(response, 200, {{"items", json::array()}});
+                     [this](const httplib::Request&, httplib::Response& response) {
+                         std::this_thread::sleep_for(std::chrono::milliseconds(
+                             metadata_list_delay_ms.load()));
+                         JsonResponse(response, metadata_list_status,
+                                      {{"items", json::array()}});
                      });
         metadata.Get(R"(/api/metadata/videos/[a-f0-9]{32})",
-                     [](const httplib::Request&, httplib::Response& response) {
-                         JsonResponse(response, 200, {{"id", kVideoId}});
+                     [this](const httplib::Request&, httplib::Response& response) {
+                         std::this_thread::sleep_for(std::chrono::milliseconds(
+                             metadata_detail_delay_ms.load()));
+                         JsonResponse(response, metadata_detail_status,
+                                      {{"id", kVideoId}});
                      });
         return metadata;
     }
 
     httplib::Server& ConfigureStreaming() {
         streaming.Get(R"(/api/videos/[a-f0-9]{32})",
-                      [](const httplib::Request&, httplib::Response& response) {
-                          JsonResponse(response, 200, {{"status", "ready"}});
+                      [this](const httplib::Request&, httplib::Response& response) {
+                          std::this_thread::sleep_for(std::chrono::milliseconds(
+                              streaming_status_delay_ms.load()));
+                          response.status = streaming_status;
+                          response.set_content(streaming_body, "application/json");
                       });
         streaming.Get(R"(/api/videos/[a-f0-9]{32}/index\.m3u8)",
-                      [](const httplib::Request&, httplib::Response& response) {
-                          response.status = 200;
-                          response.set_content(
-                              "#EXTM3U\n#EXTINF:1,\nsegments/segment_00000.ts\n"
-                              "#EXT-X-ENDLIST\n",
-                              "application/vnd.apple.mpegurl");
+                      [this](const httplib::Request&, httplib::Response& response) {
+                          std::this_thread::sleep_for(
+                              std::chrono::milliseconds(manifest_delay_ms.load()));
+                          response.status = manifest_status;
+                          response.set_content(manifest_body,
+                                               "application/vnd.apple.mpegurl");
                       });
         streaming.Get(
             R"(/api/videos/[a-f0-9]{32}/segments/segment_[0-9]{5}\.ts)",
@@ -198,14 +245,13 @@ void TestJourneyRejectsInvalidVideoIdBeforeNetworkCalls() {
     FakeTecflix services;
     auto config = services.ReadOnlyConfig();
     config.video_id = "../not-a-video";
-    bool rejected = false;
-    try {
-        tecflix::loadtest::WorkloadRunner().Run(
-            config, {1, std::chrono::seconds(1)});
-    } catch (const std::invalid_argument&) {
-        rejected = true;
-    }
-    Check(rejected, "rechaza video ID malformado antes de iniciar carga");
+    CheckThrowsMessage(
+        [&] {
+            tecflix::loadtest::WorkloadRunner().Run(
+                config, {1, std::chrono::seconds(1)});
+        },
+        "LOADTEST_VIDEO_ID debe tener 32 caracteres hexadecimales en minúscula",
+        "rechaza video ID malformado con el mensaje esperado");
     Check(services.login_requests == 0,
           "no contacta servicios con configuración inválida");
 }
@@ -213,38 +259,45 @@ void TestJourneyRejectsInvalidVideoIdBeforeNetworkCalls() {
 void TestRunnerRejectsInvalidConfigurationBeforeNetworkCalls() {
     FakeTecflix services;
     auto config = services.ReadOnlyConfig();
-    bool rejected = false;
     config.metadata.reset();
-    try {
-        tecflix::loadtest::WorkloadRunner().Run(
-            config, {1, std::chrono::seconds(1)});
-    } catch (const std::invalid_argument&) {
-        rejected = true;
-    }
-    Check(rejected, "read-only requiere URLs de metadata y streaming");
+    CheckThrowsMessage(
+        [&] {
+            tecflix::loadtest::WorkloadRunner().Run(
+                config, {1, std::chrono::seconds(1)});
+        },
+        "El recorrido read-only requiere URLs de metadata y streaming",
+        "informa metadata ausente");
     Check(services.login_requests == 0,
           "rechaza la configuración read-only antes de autenticar");
 
     config = services.ReadOnlyConfig();
-    config.username.clear();
-    rejected = false;
-    try {
-        tecflix::loadtest::WorkloadRunner().Run(
-            config, {1, std::chrono::seconds(1)});
-    } catch (const std::invalid_argument&) {
-        rejected = true;
-    }
-    Check(rejected, "requiere credenciales no vacías");
+    config.streaming.reset();
+    CheckThrowsMessage(
+        [&] {
+            tecflix::loadtest::WorkloadRunner().Run(
+                config, {1, std::chrono::seconds(1)});
+        },
+        "El recorrido read-only requiere URLs de metadata y streaming",
+        "informa streaming ausente");
 
     config = services.ReadOnlyConfig();
-    rejected = false;
-    try {
-        tecflix::loadtest::WorkloadRunner().Run(
-            config, {0, std::chrono::seconds(1)});
-    } catch (const std::invalid_argument&) {
-        rejected = true;
-    }
-    Check(rejected, "rechaza etapa con cero usuarios virtuales");
+    config.username.clear();
+    CheckThrowsMessage(
+        [&] {
+            tecflix::loadtest::WorkloadRunner().Run(
+                config, {1, std::chrono::seconds(1)});
+        },
+        "Se requieren credenciales de una cuenta de prueba",
+        "informa credenciales vacías");
+
+    config = services.ReadOnlyConfig();
+    CheckThrowsMessage(
+        [&] {
+            tecflix::loadtest::WorkloadRunner().Run(
+                config, {0, std::chrono::seconds(1)});
+        },
+        "La etapa tiene concurrencia o duración fuera de rango",
+        "informa etapa con cero usuarios virtuales");
     Check(services.login_requests == 0,
           "rechaza la etapa inválida antes de iniciar llamadas");
 }
@@ -252,16 +305,129 @@ void TestRunnerRejectsInvalidConfigurationBeforeNetworkCalls() {
 void TestReadOnlyJourneyRejectsFailedPreparationLogin() {
     FakeTecflix services;
     services.reject_logins = true;
-    bool rejected = false;
-    try {
-        tecflix::loadtest::WorkloadRunner().Run(
-            services.ReadOnlyConfig(), {1, std::chrono::seconds(1)});
-    } catch (const std::runtime_error&) {
-        rejected = true;
-    }
-    Check(rejected, "detiene read-only si falla el login de preparación");
+    CheckThrowsMessage(
+        [&] {
+            tecflix::loadtest::WorkloadRunner().Run(
+                services.ReadOnlyConfig(), {1, std::chrono::seconds(1)});
+        },
+        "Falló el login de preparación (HTTP 503)",
+        "informa estado HTTP del login de preparación");
     Check(services.login_requests == 1,
           "intenta una sola autenticación de preparación");
+
+    FakeTecflix no_response;
+    no_response.users_server.Stop();
+    CheckThrowsMessage(
+        [&] {
+            tecflix::loadtest::WorkloadRunner().Run(
+                no_response.ReadOnlyConfig(), {1, std::chrono::seconds(1)});
+        },
+        "Falló el login de preparación (HTTP sin respuesta)",
+        "informa ausencia de respuesta en login de preparación");
+}
+
+void TestPreparationLoginRejectsInvalidTokenAndUserId() {
+    FakeTecflix services;
+    services.login_token.clear();
+    CheckThrowsMessage(
+        [&] {
+            tecflix::loadtest::WorkloadRunner().Run(
+                services.ReadOnlyConfig(), {1, std::chrono::seconds(1)});
+        },
+        "La respuesta de login no contiene token e id de usuario válidos",
+        "rechaza token vacío");
+
+    FakeTecflix invalid_id_services;
+    invalid_id_services.login_user_id = -1;
+    CheckThrowsMessage(
+        [&] {
+            tecflix::loadtest::WorkloadRunner().Run(
+                invalid_id_services.ReadOnlyConfig(),
+                {1, std::chrono::seconds(1)});
+        },
+        "La respuesta de login no contiene token e id de usuario válidos",
+        "rechaza ID de usuario negativo");
+}
+
+void TestJourneyRecordsInvalidStatusesAndPlaylists() {
+    FakeTecflix services;
+    services.metadata_list_status = 503;
+    services.streaming_status = 503;
+    const auto status_result = tecflix::loadtest::WorkloadRunner().Run(
+        services.ReadOnlyConfig(), {1, std::chrono::seconds(1)});
+    Check(status_result.routes.at("GET /api/metadata/videos").failures > 0,
+          "cuenta estado HTTP no exitoso de metadata");
+    Check(status_result.routes.at("GET /api/videos/:id").failures > 0,
+          "cuenta estado HTTP no exitoso de streaming");
+
+    FakeTecflix invalid_json;
+    invalid_json.streaming_body = "not-json";
+    const auto invalid_status = tecflix::loadtest::WorkloadRunner().Run(
+        invalid_json.ReadOnlyConfig(), {1, std::chrono::seconds(1)});
+    Check(invalid_status.routes.at("GET /api/videos/:id").failures > 0,
+          "cuenta JSON inválido en la respuesta de estado");
+
+    FakeTecflix failed_manifest;
+    failed_manifest.manifest_status = 503;
+    const auto failed_manifest_result = tecflix::loadtest::WorkloadRunner().Run(
+        failed_manifest.ReadOnlyConfig(), {1, std::chrono::seconds(1)});
+    Check(failed_manifest_result.routes
+                  .at("GET /api/videos/:id/index.m3u8").failures > 0,
+          "cuenta manifiesto con HTTP 503");
+    Check(failed_manifest_result.routes.count(
+              "GET /api/videos/:id/segments/:segment") == 0,
+          "no solicita segmento tras respuesta de manifiesto no exitosa");
+
+    FakeTecflix missing_segment;
+    missing_segment.manifest_body = "#EXTM3U\n#EXT-X-ENDLIST\n";
+    const auto missing_segment_result = tecflix::loadtest::WorkloadRunner().Run(
+        missing_segment.ReadOnlyConfig(), {1, std::chrono::seconds(1)});
+    Check(missing_segment_result.routes
+                  .at("GET /api/videos/:id/index.m3u8").failures > 0,
+          "cuenta manifiesto que no contiene segmento");
+    Check(missing_segment_result.routes.count(
+              "GET /api/videos/:id/segments/:segment") == 0,
+          "no solicita segmento ausente del manifiesto");
+
+    FakeTecflix crlf_playlist;
+    crlf_playlist.manifest_body =
+        "#EXTM3U\r\n#EXTINF:1,\r\nsegments/segment_00001.ts\r\n";
+    const auto crlf_result = tecflix::loadtest::WorkloadRunner().Run(
+        crlf_playlist.ReadOnlyConfig(), {1, std::chrono::seconds(1)});
+    Check(crlf_result.routes.count(
+              "GET /api/videos/:id/segments/:segment") == 1,
+          "encuentra segmento terminado en CRLF en playlist");
+}
+
+void TestJourneyStopsAtEachKeepRunningCheckpoint() {
+    using DelaySetter = std::function<void(FakeTecflix&)>;
+    const std::vector<std::tuple<DelaySetter, std::string, std::string>> cases = {
+        {[](FakeTecflix& services) { services.users_me_delay_ms = 1100; },
+         "GET /api/users/me", "GET /api/users/:id/quota"},
+        {[](FakeTecflix& services) { services.quota_delay_ms = 1100; },
+         "GET /api/users/:id/quota", "GET /api/metadata/videos"},
+        {[](FakeTecflix& services) { services.metadata_list_delay_ms = 1100; },
+         "GET /api/metadata/videos", "GET /api/metadata/videos/:id"},
+        {[](FakeTecflix& services) { services.metadata_detail_delay_ms = 1100; },
+         "GET /api/metadata/videos/:id", "GET /api/videos/:id"},
+        {[](FakeTecflix& services) {
+             services.streaming_status_delay_ms = 1100;
+         }, "GET /api/videos/:id", "GET /api/videos/:id/index.m3u8"},
+        {[](FakeTecflix& services) { services.manifest_delay_ms = 1100; },
+         "GET /api/videos/:id/index.m3u8",
+         "GET /api/videos/:id/segments/:segment"},
+    };
+
+    for (const auto& test_case : cases) {
+        FakeTecflix services;
+        std::get<0>(test_case)(services);
+        const auto result = tecflix::loadtest::WorkloadRunner().Run(
+            services.ReadOnlyConfig(), {1, std::chrono::seconds(1)});
+        Check(result.routes.count(std::get<1>(test_case)) == 1,
+              "registra la ruta que excedió el deadline");
+        Check(result.routes.count(std::get<2>(test_case)) == 0,
+              "detiene el recorrido antes de la ruta siguiente");
+    }
 }
 
 void TestComparisonRunnerPairsEquivalentStages() {
@@ -316,6 +482,9 @@ int main() {
     TestJourneyRejectsInvalidVideoIdBeforeNetworkCalls();
     TestRunnerRejectsInvalidConfigurationBeforeNetworkCalls();
     TestReadOnlyJourneyRejectsFailedPreparationLogin();
+    TestPreparationLoginRejectsInvalidTokenAndUserId();
+    TestJourneyRecordsInvalidStatusesAndPlaylists();
+    TestJourneyStopsAtEachKeepRunningCheckpoint();
     TestComparisonRunnerPairsEquivalentStages();
     TestCapacityComparisonStopsAtFirstPairedFailure();
     if (failures != 0) {
