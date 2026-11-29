@@ -1,10 +1,12 @@
 #include "tecflix/VideoService.h"
 #include "tecflix/QuotaClient.h"
+#include "shared/http/thread_pool.hpp"
 #ifdef TECFLIX_REAL_TELEMETRY
 #include "tecflix/telemetry/telemetry.hpp"
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -70,7 +72,7 @@ unsigned short server_port() {
     return static_cast<unsigned short>(port);
 }
 
-}
+} // namespace
 
 int main() {
     const auto storage = environment_variable("TECFLIX_STORAGE", "data");
@@ -116,7 +118,24 @@ int main() {
         }
         metadata_port = static_cast<int>(parsed);
     }
-#ifndef _WIN32
+    // Segundos que streaming recuerda la visibilidad de un video confirmada por
+    // metadata (0 = preguntar siempre). Es también el tiempo máximo que tarda en
+    // aplicarse un cambio de público a privado.
+    constexpr long kDefaultMetadataCacheSeconds = 0;
+    long metadata_cache_seconds = kDefaultMetadataCacheSeconds;
+    {
+        const auto value = environment_variable("TECFLIX_METADATA_CACHE_SECONDS", "");
+        if (!value.empty()) {
+            char* end = nullptr;
+            const long parsed = std::strtol(value.c_str(), &end, 10);
+            if (end == value.c_str() || *end != '\0' || parsed < 0 || parsed > 3600) {
+                std::cerr << "Invalid TECFLIX_METADATA_CACHE_SECONDS\n";
+                return 1;
+            }
+            metadata_cache_seconds = parsed;
+        }
+    }
+ #ifndef _WIN32
     StorageWriterLock writer_lock;
     if (environment_variable("TECFLIX_STREAMING_EXCLUSIVE_STORAGE", "0") == "1" &&
         !writer_lock.acquire(storage)) {
@@ -131,7 +150,8 @@ int main() {
 #endif
     tecflix::VideoService videos(storage, worker_count,
                                  std::move(transcoder), validator, quota_client,
-                                 metadata_host, metadata_port);
+                                 metadata_host, metadata_port,
+                                 std::chrono::seconds(metadata_cache_seconds));
 
 #ifdef TECFLIX_REAL_TELEMETRY
     const auto telemetry_config = tecflix::telemetry::ConfigFromEnv("streaming-service");
@@ -143,12 +163,14 @@ int main() {
 #endif
     httplib::Server server;
     server.set_payload_max_length(kMaxUploadBytes);
-    server.new_task_queue = [] { return new httplib::ThreadPool(8); };
+    // Antes: ThreadPool(8) fijo. Con 32-64 clientes keep-alive, 8 hilos quedaban tomados
+    // por conexiones ociosas y el resto vencía en la cola (ver shared/http/thread_pool.hpp).
+    tecflix::http::ConfigureThreadPool(server);
     videos.register_routes(server, environment_variable("CORS_ORIGIN", ""));
-
     const auto port = server_port();
     std::cout << "Tecflix API listening on 0.0.0.0:" << port << '\n';
     const bool started = server.listen("0.0.0.0", port);
+
 #ifdef TECFLIX_REAL_TELEMETRY
     if (!telemetry.ForceFlush()) {
         std::cerr << "No se pudieron exportar todas las métricas de streaming\n";

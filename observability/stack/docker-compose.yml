@@ -8,6 +8,7 @@ services:
       - "tecflix-macos:${TECFLIX_MAC_ADDRESS:-host-gateway}"
       - "tecflix-ubuntu:${TECFLIX_UBUNTU_ADDRESS:-192.168.64.2}"
 
+      - "host.docker.internal:host-gateway"
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.120.0
     command: ["--config=/etc/otelcol-contrib/config.yaml"]

@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 project(tecflix_api LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Threads REQUIRED)
 include(FetchContent)
@@ -62,6 +65,7 @@ else()
 endif()
 # Pruebas HTTP de autenticación/autorización, independientes de FFmpeg real.
 include(CTest)
+add_subdirectory(loadtest)
 if(BUILD_TESTING AND NOT WIN32)
     add_executable(streaming-auth-tests
         tests/streaming_auth_tests.cpp
