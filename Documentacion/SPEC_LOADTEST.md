@@ -50,6 +50,7 @@ La sección 4.3 de `SPEC.md` y el requisito V2 del PDF del proyecto requieren de
 14. Mantener credenciales, secretos, videos, quarantine y resultados voluminosos fuera del control de versiones.
 15. La topología parcial con Metadata x2 y Users/Streaming x1 se etiqueta en Compose, README, guía y cada reporte JSON/CSV como **“provisional, solo valida la herramienta”**. No cuenta como cumplimiento de dos instancias por API ni produce evidencia de capacidad/HA comparable con el requisito dual.
 16. Documentar un procedimiento manual, local y repetible para `smoke`, `fixed` y `capacity` en comparación `single`/`dual`; registrar parámetros, commit, máquina, ventana UTC, artefactos crudos y capturas pertinentes de Grafana. No ejecutar campañas reales en CI ni redactar el paper con IA. Las mediciones de la topología parcial conservan la etiqueta provisional y no son evidencia de HA dual.
+17. El load test soporta solo Linux y macOS; Windows está fuera de alcance.
 
 ## 4. Criterios de aceptación
 
@@ -78,6 +79,7 @@ La sección 4.3 de `SPEC.md` y el requisito V2 del PDF del proyecto requieren de
 | 8 | Smoke solo puede usar destinos locales/privados, aunque un host externo aparezca en la allowlist; `fixed` y `capacity` conservan la allowlist para entornos autorizados. | Evitar que una corrida de humo toque un host externo por error. | Implementado en CLI y cubierto por tests enfocados; compilación y CTest de este cambio pendientes de validación local. |
 | 9 | No duplicar Users ni Streaming hasta que el equipo decida cómo coordinar su estado y persistencia; preservar el requisito de Users de archivo binario con árbol B en disco. | Evitar inconsistencias entre procesos y no alterar silenciosamente el diseño de persistencia acordado para V1. | **Bloqueado: requiere decisión de diseño del equipo.** La topología parcial de Fase 4 no equivale a dos instancias por API. |
 | 10 | Documentar método y datos crudos reproducibles para campañas locales; no redactar el paper ni presentar la topología parcial como HA. | Permitir que el equipo produzca evidencia verificable sin inventar resultados ni confundir correlación con causalidad. | Procedimiento y plantilla de registro documentados en Fase 6; campañas reales pendientes del equipo. |
+| 11 | El load test soporta solo Linux y macOS; Windows está fuera de alcance. | Limitar el soporte del ejecutable y sus herramientas a las plataformas CI/locales previstas. | Decisión acordada; CI de compilación/CTest en Linux queda como propuesta, pendiente de aprobación. |
 
 ### Escenarios y rutas implementados
 
@@ -119,6 +121,7 @@ Las mediciones del harness no sustituyen una campaña real sobre ambas topologí
 - Decisión 8: smoke rechaza destinos externos incluso si están en `LOADTEST_ALLOWED_HOSTS`, para impedir tráfico remoto involuntario; fixed y capacity mantienen la allowlist para entornos autorizados. **Estado:** implementado en CLI con pruebas enfocadas; compilación y CTest de este cambio pendientes de validación local.
 - Decisión 9: no duplicar Users ni Streaming hasta acordar cómo coordinar estado/persistencia, y preservar el archivo binario con árbol B en disco de Users. **Estado:** bloqueado: requiere decisión de diseño del equipo; la topología parcial Metadata x2, Users/Streaming x1 está implementada y no equivale al requisito dual.
 - Decisión 10: entregar método reproducible y datos crudos para el paper, sin redactar su texto ni inventar resultados; limitar campañas a entornos locales autorizados y marcar como provisional toda comparación de la topología parcial. **Estado:** procedimiento documentado en Fase 6; corridas reales pendientes del equipo.
+- Decisión 11: el load test soporta solo Linux y macOS; Windows está fuera de alcance. **Estado:** acordado; propuesta de job Linux para compilación/CTest pendiente de aprobación.
 - Fase 5: usar cobertura LLVM en un job CI dedicado, aplicar mínimo de 90% con `observability/scripts/check_coverage.py`, subir JSON como artefacto y no ejecutar carga real en pipelines. **Estado:** implementado; sintaxis YAML validada localmente, primera ejecución remota pendiente.
 - C++17, rutas, perfiles actuales, formatos de reporte y sus diferencias con las decisiones aprobadas se detallan en las secciones 3 y 5. Todavía no hay resultados reales de campañas V2 ni métricas de cobertura que declarar.
 - Fase 2: probar reportes, degradación de comparación y validación del CLI mediante casos aislados; extraer el parser con el cambio mínimo para inyectar argumentos/entorno y no depender de secretos ni servicios externos. **Estado:** cerrada en `810e62b`; después de Fase 3, los tests de umbral del contrato real también pasan.

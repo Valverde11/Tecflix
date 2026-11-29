@@ -43,7 +43,13 @@ Los fallos incluyen errores de red, respuestas no 2xx y respuestas exitosas con 
 
 ## 5. Construcción y ejecución
 
-El proyecto de carga se construye independientemente de las APIs:
+El proyecto de carga soporta únicamente Linux y macOS; Windows está fuera de alcance. Requiere CMake 3.20+, compilador C++17, Threads, nlohmann-json 3.11+ y cpp-httplib ya versionado en el repositorio. En Linux, instala CMake, un compilador C++ y nlohmann-json desde el gestor de paquetes de tu distribución. En macOS, instala las dependencias con Homebrew:
+
+```bash
+brew install cmake nlohmann-json
+```
+
+En Linux, configura, compila y ejecuta CTest desde la raíz del repositorio:
 
 ```bash
 cmake -S loadtest -B build/loadtest -DBUILD_TESTING=ON
@@ -51,7 +57,16 @@ cmake --build build/loadtest --parallel
 ctest --test-dir build/loadtest --output-on-failure
 ```
 
-Requiere CMake 3.20+, compilador C++17, Threads, nlohmann-json 3.11+ y cpp-httplib que ya está versionado en el repositorio. Para ver todas las opciones:
+En macOS, indica a CMake la ubicación de nlohmann-json de Homebrew y ejecuta los mismos pasos:
+
+```bash
+cmake -S loadtest -B build/loadtest -DBUILD_TESTING=ON \
+  -DCMAKE_PREFIX_PATH="$(brew --prefix nlohmann-json)"
+cmake --build build/loadtest --parallel
+ctest --test-dir build/loadtest --output-on-failure
+```
+
+Para ver todas las opciones en cualquiera de las plataformas soportadas:
 
 ```bash
 build/loadtest/tecflix-loadtest --help
