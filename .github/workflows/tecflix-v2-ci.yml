@@ -122,3 +122,34 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - name: Verify promotion and quota durability
         run: bash scripts/tecflix_v2_postgres_ha_lab.sh
+
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install native build and runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build patchelf libpq-dev libmongoc-dev postgresql ffmpeg
+          pg_config --bindir >> "$GITHUB_PATH"
+      - name: Cache pinned C++ drivers
+        id: drivers
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tecflix-drivers
+          key: noble-arm64-clang-${{ hashFiles('scripts/tecflix_v2_arm_drivers.sh') }}
+      - name: Build C++ drivers
+        if: steps.drivers.outputs.cache-hit != 'true'
+        run: bash scripts/tecflix_v2_arm_drivers.sh "$RUNNER_TEMP/tecflix-drivers"
+      - name: Build Release, verify archive and smoke-test all three executables
+        run: bash scripts/tecflix_v2_arm_release.sh "$RUNNER_TEMP/tecflix-drivers"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tecflix-v2-linux-aarch64
+          path: dist/tecflix-v2-linux-aarch64.tar.gz
+          if-no-files-found: error
+          retention-days: 7

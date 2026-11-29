@@ -2,6 +2,8 @@
 
 28 de noviembre de 2026 · Mac Apple Silicon · Rama `V2_Single_Point_Failure`
 
+Las pruebas posteriores, la cobertura aprobada y los bloqueos vigentes figuran en el [estado de cierre](CIERRE_SPOF_V2_ESTADO.md). Las cifras siguientes corresponden a la auditoría histórica.
+
 ## Auditoría
 
 - El checkout partía de `4a7952a`, con 16 archivos modificados y el índice vacío. Ya incluía la corrección de tasa de éxitos de la sonda, compatibilidad de libpqxx 7/8 y readiness de usuarios. El build local de usuarios se verificó con PostgreSQL activado y la biblioteca de Homebrew.

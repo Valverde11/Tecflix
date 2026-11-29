@@ -103,3 +103,5 @@ Tecflix es un sistema distribuido de streaming de video diseñado para la plataf
 - V2 comprueba un primario MongoDB en `/ready` y prueba escrituras de mayoría con tres miembros para distinguir una elección de la pérdida de quórum.
 - V2 prueba PostgreSQL síncrono con Patroni y etcd. Los clientes usan varios destinos de libpq y seleccionan una sesión de escritura.
 - V2 permite un único escritor de streaming por carpeta en el laboratorio POSIX y comprueba el relevo con datos HLS persistidos.
+- El paquete Linux ARM64 usa Release con drivers fijados. Los índices de catálogo se prueban sobre datos temporales y su despliegue es explícito.
+- El relevo remoto de streaming requiere verificar un volumen compartido y excluir al escritor anterior antes de activar el respaldo en HAProxy.

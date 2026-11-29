@@ -58,7 +58,7 @@ def status(url):
         return None
 
 
-def run(binary):
+def run(binary, catalog_indexes=False):
     ports = available_ports(5)
     mongo_ports, first_api_port, second_api_port = ports[:3], ports[3], ports[4]
     hosts = [f"localhost:{port}" for port in mongo_ports]
@@ -118,10 +118,23 @@ def run(binary):
         wait_for("primera API recuperada", lambda: status(first_url) == 200)
         create(second_url, state, secret)
 
+        if catalog_indexes:
+            spec = Path(__file__).resolve().parents[1] / "infraestructure/mongo-v2/catalog-indexes.json"
+            indexes = json.loads(spec.read_text())
+            command = dict(createIndexes="videos", indexes=indexes, commitQuorum="votingMembers",
+                           writeConcern={"w": "majority", "j": True})
+            if mongo(first, "db.getSiblingDB('tecflix_lab').runCommand(" + json.dumps(command) + ").ok") != "1":
+                raise RuntimeError("Falló el commit de índices en los miembros con voto")
         stop(nodes[first])
         survivors = [port for port in mongo_ports if port != first]
         promoted = wait_for("elección tras perder el primario", lambda: primary(survivors))
         wait_for("API lista tras elección", lambda: status(first_url) == 200)
+        if catalog_indexes:
+            present = mongo(promoted, "JSON.stringify(db.getSiblingDB('tecflix_lab').videos"
+                            ".getIndexes().map(i=>i.name))")
+            if not present or not {i["name"] for i in indexes} <= set(json.loads(present)):
+                raise RuntimeError("El nuevo primario carece de un índice de catálogo")
+            print("PASS cinco índices presentes después de la elección")
         finish(first_url, state, secret, verify=True)
         create(second_url, state, secret)
         print("Lecturas y escrituras recuperadas tras perder un miembro.")
@@ -139,4 +152,6 @@ def run(binary):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--metadata", type=Path, required=True)
-    run(parser.parse_args().metadata.resolve())
+    parser.add_argument("--catalog-indexes", action="store_true")
+    args = parser.parse_args()
+    run(args.metadata.resolve(), args.catalog_indexes)
