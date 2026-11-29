@@ -5,6 +5,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -26,11 +27,17 @@ int failures = 0;
 
 class FailingLoginServer {
 public:
-    FailingLoginServer() {
+    explicit FailingLoginServer(int status = 503, int delay_ms = 0) {
         server_.Post("/api/auth/login",
-                     [](const httplib::Request&, httplib::Response& response) {
-                         response.status = 503;
-                         response.set_content(R"({"error":"overloaded"})",
+                     [status, delay_ms](const httplib::Request&,
+                                        httplib::Response& response) {
+                         std::this_thread::sleep_for(
+                             std::chrono::milliseconds(delay_ms));
+                         response.status = status;
+                         response.set_content(
+                                              status == 200
+                                                  ? R"({"token":"test-token"})"
+                                                  : R"({"error":"overloaded"})",
                                               "application/json");
                      });
         port_ = server_.bind_to_any_port("127.0.0.1");
@@ -59,6 +66,17 @@ void Check(bool condition, const char* description) {
     if (!condition) {
         ++failures;
         std::cerr << "FALLO: " << description << '\n';
+    }
+}
+
+void CheckThrowsMessage(const std::function<void()>& action,
+                        const std::string& expected,
+                        const char* description) {
+    try {
+        action();
+        Check(false, description);
+    } catch (const std::invalid_argument& error) {
+        Check(error.what() == expected, description);
     }
 }
 
@@ -229,14 +247,17 @@ void TestComparisonRejectsEmptyStagesAndInvalidCooldown() {
     Check(rejected, "rechaza comparación sin etapas");
 
     comparison.stages = {{1, std::chrono::seconds(1)}};
+    comparison.cooldown = std::chrono::seconds(-1);
+    CheckThrowsMessage(
+        [&] { ComparisonRunner().Run(comparison); },
+        "El cooldown debe estar entre 0 y 300 segundos",
+        "informa cooldown negativo");
+
     comparison.cooldown = std::chrono::seconds(301);
-    rejected = false;
-    try {
-        ComparisonRunner().Run(comparison);
-    } catch (const std::invalid_argument&) {
-        rejected = true;
-    }
-    Check(rejected, "rechaza cooldown fuera de rango");
+    CheckThrowsMessage(
+        [&] { ComparisonRunner().Run(comparison); },
+        "El cooldown debe estar entre 0 y 300 segundos",
+        "informa cooldown mayor a 300");
 }
 
 void TestComparisonContinuesWhenDegradationStopIsDisabled() {
@@ -309,22 +330,96 @@ void TestDegradationThresholdsAreStrictAndTopologySpecific() {
 void TestDegradationRejectsInvalidThresholds() {
     using namespace tecflix::loadtest;
     const PairedStageResult pair;
-    bool rejected = false;
-    try {
-        EvaluateDegradation(pair, 100.1, 2000.0);
-    } catch (const std::invalid_argument&) {
-        rejected = true;
-    }
-    Check(rejected, "rechaza máximo de fallos mayor a 100 por ciento");
+    const std::string failure_message =
+        "El máximo de fallos debe estar entre 0 y 100 por ciento";
+    const std::string p95_message =
+        "El máximo p95 debe ser un valor finito no negativo";
+    CheckThrowsMessage(
+        [&] { EvaluateDegradation(pair, -1.0, 2000.0); },
+        failure_message, "informa máximo de fallos negativo");
+    CheckThrowsMessage(
+        [&] { EvaluateDegradation(pair, 100.1, 2000.0); },
+        failure_message, "informa máximo de fallos mayor a 100 por ciento");
+    CheckThrowsMessage(
+        [&] {
+            EvaluateDegradation(pair, std::numeric_limits<double>::quiet_NaN(),
+                                2000.0);
+        },
+        failure_message, "informa máximo de fallos NaN");
+    CheckThrowsMessage(
+        [&] {
+            EvaluateDegradation(pair, 1.0,
+                                std::numeric_limits<double>::infinity());
+        },
+        p95_message, "informa máximo p95 infinito");
+    CheckThrowsMessage(
+        [&] { EvaluateDegradation(pair, 1.0, -1.0); },
+        p95_message, "informa máximo p95 negativo");
+}
 
-    rejected = false;
-    try {
-        EvaluateDegradation(pair, 1.0,
-                            std::numeric_limits<double>::infinity());
-    } catch (const std::invalid_argument&) {
-        rejected = true;
+void TestP95CriterionStopsCapacityAfterCompletePair() {
+    using namespace tecflix::loadtest;
+    FailingLoginServer server(200, 25);
+    WorkloadConfig config;
+    config.users = ParseTarget("http://127.0.0.1:" +
+                               std::to_string(server.Port()));
+    config.username = "test-user";
+    config.password = "test-password";
+    config.scenario = Scenario::login;
+
+    ComparisonConfig comparison;
+    comparison.single = config;
+    comparison.dual = config;
+    comparison.stages = {
+        {1, std::chrono::seconds(1)},
+        {2, std::chrono::seconds(1)},
+    };
+    comparison.stop_on_degradation = true;
+    comparison.max_failure_percent = 100.0;
+    comparison.max_p95_ms = 1.0;
+
+    const auto results = ComparisonRunner().Run(comparison);
+    Check(results.size() == 1,
+          "detiene capacity por p95 después del primer par completo");
+    Check(!results.empty() &&
+              results.front().degradation_criteria.size() == 2,
+          "registra el criterio p95 para ambas topologías");
+    if (!results.empty() &&
+        results.front().degradation_criteria.size() == 2) {
+        for (const auto& criterion : results.front().degradation_criteria) {
+            Check(criterion.metric == "p95_ms" &&
+                      criterion.observed_value > criterion.threshold,
+                  "p95 observado supera el umbral configurado");
+        }
     }
-    Check(rejected, "rechaza máximo p95 no finito");
+}
+
+void TestPositiveCooldownAppliesBetweenRunsAndStages() {
+    using namespace tecflix::loadtest;
+    FailingLoginServer server;
+    WorkloadConfig config;
+    config.users = ParseTarget("http://127.0.0.1:" +
+                               std::to_string(server.Port()));
+    config.username = "test-user";
+    config.password = "test-password";
+    config.scenario = Scenario::login;
+
+    ComparisonConfig comparison;
+    comparison.single = config;
+    comparison.dual = config;
+    comparison.stages = {
+        {1, std::chrono::seconds(1)},
+        {1, std::chrono::seconds(1)},
+    };
+    comparison.cooldown = std::chrono::seconds(1);
+
+    const auto started = std::chrono::steady_clock::now();
+    const auto results = ComparisonRunner().Run(comparison);
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    Check(results.size() == 2,
+          "completa ambas etapas cuando cooldown es positivo");
+    Check(elapsed >= std::chrono::milliseconds(5500),
+          "espera cooldown entre topologías y antes de la etapa siguiente");
 }
 
 }  // namespace
@@ -339,6 +434,8 @@ int main() {
     TestComparisonContinuesWhenDegradationStopIsDisabled();
     TestDegradationThresholdsAreStrictAndTopologySpecific();
     TestDegradationRejectsInvalidThresholds();
+    TestP95CriterionStopsCapacityAfterCompletePair();
+    TestPositiveCooldownAppliesBetweenRunsAndStages();
     if (failures != 0) {
         std::cerr << failures << " prueba(s) fallida(s)\n";
         return 1;
