@@ -1,16 +1,16 @@
 # Cierre técnico de Tecflix V2 · 28 de noviembre de 2026
 
-Rama `V2_Single_Point_Failure`, base `55e4d27`. Los cambios de esta entrega están en el árbol de trabajo. [GitHub Actions V2 #6](https://github.com/Valverde11/Tecflix/actions/runs/46199649479) concluyó con éxito para esa base. Su workflow invoca la unión LCOV por ejecutable de streaming. El job ARM64 de esta entrega aún requiere publicación autorizada.
+Rama `V2_Single_Point_Failure`. [GitHub Actions V2 #7](https://github.com/Valverde11/Tecflix/actions/runs/46206071776) terminó en verde para `6db0861`, incluido `linux-arm64`. La VM verificó el manifiesto SHA256 del paquete extraído. La evidencia más reciente separa el failover real de usuarios entre equipos, la recuperación de streaming dentro de Ubuntu y el relevo pendiente de almacenamiento.
 
 | Objetivo | Estado | Evidencia verificable y condición pendiente |
 |---|---|---|
-| Usuarios Mac + Ubuntu | PARCIAL | Registro en A, login en B, cuota idempotente y retorno por HAProxy en el Mac. Falta ejecutar la misma secuencia con B dentro de la VM. [Evidencia](EVIDENCIA_USUARIOS_Y_STREAMING_HA.md) |
-| Streaming Mac + Ubuntu | PARCIAL | HLS byte a byte, recuperación de FFmpeg, cuota y regreso de A probados con almacenamiento local. Falta el volumen entre sistemas, su fencing y la prueba remota. [Evidencia](EVIDENCIA_USUARIOS_Y_STREAMING_HA.md) |
+| Usuarios Mac + Ubuntu | COMPLETO para caída de API | Registro en macOS, login en Ubuntu, cuota idempotente de 400 bytes, 6/6 por Ubuntu durante la caída y reincorporación del Mac. Login por HAProxy a los 4,785 s. [Evidencia](EVIDENCIA_USUARIOS_Y_STREAMING_HA.md) |
+| Streaming Mac + Ubuntu | PARCIAL | Ubuntu recuperó FFmpeg real, decodificó 320 cuadros y conservó el HLS y la cuota al volver el escritor. El control de identidad rechazó los discos separados. Falta una prueba positiva del volumen compartido, bloqueo bidireccional y fencing ante partición. [Evidencia](EVIDENCIA_USUARIOS_Y_STREAMING_HA.md) |
 | Infraestructura sin SPOF físico | BLOQUEADO | Mayoría MongoDB, Patroni-etcd, dos entradas y receptores de telemetría cuentan con pruebas de procesos. Faltan dominios independientes, disco replicado, entrada estable y observador externo. [Matriz y secuencia de aceptación](MATRIZ_SPOF_FISICOS.md) |
 | Cinco mejoras de rendimiento | COMPLETO en el laboratorio | Cinco índices independientes, 30 corridas sobre tráfico HTTP real, integridad de respuestas y elección con los cinco índices. Aplicarlos en otras bases es una operación posterior. [Resultados](RENDIMIENTO_5_MEJORAS.md) |
-| Entrega Linux ARM64 | PARCIAL | Se construyó el paquete Release nativo en Ubuntu 24.04 ARM64 de Docker Desktop. Tres ELF con dependencias resueltas, SHA256 correcto y tres HTTP 200 desde el paquete extraído. Falta producir el artefacto en una nueva ejecución de Actions y descargarlo y arrancarlo en la VM del curso. [Uso](README_BINARIOS_LINUX_ARM64.md) |
+| Entrega Linux ARM64 | PARCIAL en la VM | Actions publicó el paquete. Usuarios y streaming arrancaron y pasaron pruebas funcionales en Ubuntu 26.04.1. En esta VM, `ldd` del paquete compilado para 24.04 indicó que a metadata le faltan `libmongoc-1.0.so.0`, `libbson-1.0.so.0` y `libutf8proc.so.3`. No se instalaron bibliotecas. [Uso](README_BINARIOS_LINUX_ARM64.md) |
 
-## Bitácora y decisiones
+## Bitácora de la fase anterior a 6db0861
 
 | Comando o archivo | Resultado de este ciclo |
 |---|---|
@@ -24,4 +24,6 @@ Rama `V2_Single_Point_Failure`, base `55e4d27`. Los cambios de esta entrega est�
 
 Se conservaron las mediciones aprobadas de líneas: usuarios 91,76 % (276/276 CTest), metadata 92,98 % (86/86), streaming 92,01 % (5/5) y web 97,72 % (310 pruebas). Se omitieron las suites masivas de cobertura, Playwright y el laboratorio Patroni sin cambios. Las comparaciones usan el cliente de la rama SPOF; se inspeccionó `origin/Load-test` sin integrar la rama ni contactar a terceros.
 
-Para cerrar la entrega faltan acceso SSH no interactivo, autorización para procesos temporales y reenvíos, binarios nativos disponibles en la VM y rutas compatibles del volumen. Para demostrar continuidad física también se necesitan hosts A/B/C realmente independientes, almacenamiento replicado, mecanismo de fencing, dirección de entrada con failover y cliente de prueba externo. Deben autorizarse por separado la publicación de la rama y las pruebas de pérdida de un dominio físico.
+## Pendientes operativos vigentes
+
+Para el relevo de streaming, falta un volumen compartido autorizado con sus dos rutas y permisos de ambos usuarios. El recurso debe superar el control de identidad y bloqueo antes de probar Mac → Ubuntu → Mac. El control positivo de un volumen estando ambos equipos conectados tampoco demuestra fencing durante una partición. Para cerrar el requisito físico se necesitan dominios independientes para las mayorías, almacenamiento replicado, autoridad de fencing independiente, entrada con failover y observador externo. El Mac hospeda la VM. [Evidencia detallada y comandos](EVIDENCIA_USUARIOS_Y_STREAMING_HA.md)

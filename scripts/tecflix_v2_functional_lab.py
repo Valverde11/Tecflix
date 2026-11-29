@@ -13,6 +13,7 @@ import tempfile
 import time
 
 from tecflix_v2_remote_lab import RemoteLab
+from tecflix_v2_share_check import check_share, shared_fixture
 from urllib.request import Request, urlopen
 
 from tecflix_v2_failover_check import measure
@@ -48,10 +49,17 @@ def run(args):
             pg_socket = pg_folder / ".s.PGSQL.5432"
             if not pg_socket.is_socket():
                 raise ValueError("Falta el socket del fixture")
-            remote = RemoteLab("tecflix@" + args.ubuntu, pg_socket, metadata, cleanup)
+            remote = RemoteLab("tecflix@" + args.ubuntu, pg_socket,
+                               None if args.users_only else metadata, cleanup)
             node_host = args.ubuntu
             for port in (users_b, standby):
                 base[port] = f"http://{node_host}:{port}"
+        storage = data / "video"
+        nonce = secrets.token_hex(24)
+        if remote and not args.users_only:
+            storage = cleanup.enter_context(shared_fixture(args.mac_share, nonce))
+            check_share(storage, args.ubuntu_share / storage.name, [*remote.ssh, remote.host])
+
         shared_env = {k: env[k] for k in ("AUTH_SECRET", "SERVICE_SECRET")}
         def user(port, **overrides):
             if remote and port == users_b:
@@ -162,14 +170,6 @@ backend nodes
               MONGO_URI=f"mongodb://127.0.0.1:{mongo_port}/?serverSelectionTimeoutMS=1500",
               MONGO_DB=f"tecflix_lab_{secrets.token_hex(8)}")
         wait_for("metadata lista", lambda: status(base[metadata]) == 200)
-        storage = data / "video"
-        nonce = secrets.token_hex(24)
-        if remote:
-            if not Path(args.mac_share).is_mount():
-                raise ValueError("El directorio compartido del Mac debe ser un punto de montaje activo")
-            storage = Path(cleanup.enter_context(tempfile.TemporaryDirectory(
-                dir=args.mac_share, prefix="tecflix-stream-")))
-            (storage / "fixture-id").write_text(nonce)
         def streaming_api(port, **overrides):
             if remote and port == standby:
                 other = Path(args.ubuntu_share) / storage.name
@@ -249,7 +249,7 @@ backend nodes
             raise RuntimeError("El relevo modificó la cuota de un video confirmado")
         print("Streaming: exclusión del segundo escritor, relevo, HLS persistente y cuota única verificados.")
 
-        (remote.close if remote else stop)(backup)
+        (remote.stop_writer if remote else stop)(backup)
         marker, release, wrapper = data / "ffmpeg.started", data / "ffmpeg.release", data / "ffmpeg-gate"
         wrapper.write_text("""#!/bin/sh
 touch "$LAB_FFMPEG_MARKER"
@@ -296,7 +296,7 @@ exec "$LAB_REAL_FFMPEG" "$@"
             raise RuntimeError("El relevo de una transcodificación interrumpida duplicó la cuota")
         if streaming_api(streaming).wait(timeout=10) != 1:
             raise RuntimeError("A volvió a escribir mientras B conservaba el almacenamiento")
-        (remote.close if remote else stop)(replacement)
+        (remote.stop_writer if remote else stop)(replacement)
         streaming_api(streaming)
         wait_for("retorno de A", lambda: expect_health(base[streaming]))
         if media(streaming, interrupted) != recovered or media(streaming, video_path) != before:
