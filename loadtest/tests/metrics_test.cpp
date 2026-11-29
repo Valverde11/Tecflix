@@ -2,7 +2,9 @@
 
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace {
 
@@ -20,6 +22,17 @@ void CheckThrows(const std::function<void()>& action, const char* description) {
         action();
         Check(false, description);
     } catch (const std::invalid_argument&) {
+    }
+}
+
+void CheckThrowsMessage(const std::function<void()>& action,
+                        const std::string& expected,
+                        const char* description) {
+    try {
+        action();
+        Check(false, description);
+    } catch (const std::invalid_argument& error) {
+        Check(error.what() == expected, description);
     }
 }
 
@@ -70,12 +83,59 @@ void TestCollectorMergeCombinesWorkerShards() {
     Check(route.latency.Count() == 2, "fusiona histogramas sin guardar muestras");
 }
 
+void TestHistogramCoversZeroOneAndMaximumBuckets() {
+    tecflix::loadtest::LatencyHistogram histogram;
+    histogram.Observe(0);
+    histogram.Observe(1);
+    histogram.Observe(2);
+    histogram.Observe(std::numeric_limits<std::uint64_t>::max());
+
+    Check(histogram.Count() == 4,
+          "cuenta observaciones en los límites del histograma");
+    Check(histogram.PercentileMilliseconds(0.50) == 0.001,
+          "observaciones cero y uno quedan en el primer bucket");
+    Check(histogram.PercentileMilliseconds(0.75) == 0.002,
+          "observación de dos microsegundos cae en el bucket siguiente");
+    Check(histogram.PercentileMilliseconds(1.0) ==
+              static_cast<double>(1ULL << 63) / 1000.0,
+          "satura en el último bucket para uint64 máximo");
+}
+
+void TestHistogramInvalidPercentilesReportExpectedMessage() {
+    tecflix::loadtest::LatencyHistogram histogram;
+    const std::string expected =
+        "El percentil debe estar en el intervalo (0, 1]";
+    CheckThrowsMessage(
+        [&] { histogram.PercentileMilliseconds(0.0); },
+        expected, "informa percentil cero");
+    CheckThrowsMessage(
+        [&] { histogram.PercentileMilliseconds(1.1); },
+        expected, "informa percentil mayor a uno");
+}
+
+void TestMergingEmptyMetricsPreservesEmptySnapshot() {
+    tecflix::loadtest::MetricsCollector collector;
+    collector.Merge({});
+    Check(collector.Snapshot().empty(),
+          "fusionar un shard vacío no agrega rutas");
+
+    tecflix::loadtest::RouteMetrics route;
+    tecflix::loadtest::RouteMetrics merged;
+    merged.Merge(route);
+    Check(merged.requests == 0 && merged.failures == 0 &&
+              merged.status_codes.empty() && merged.latency.Count() == 0,
+          "fusionar métricas vacías conserva contadores vacíos");
+}
+
 }  // namespace
 
 int main() {
     TestHistogramQuantilesAndEmptySamples();
     TestRouteMetricsCountHttpAndValidationFailures();
     TestCollectorMergeCombinesWorkerShards();
+    TestHistogramCoversZeroOneAndMaximumBuckets();
+    TestHistogramInvalidPercentilesReportExpectedMessage();
+    TestMergingEmptyMetricsPreservesEmptySnapshot();
     if (failures != 0) {
         std::cerr << failures << " prueba(s) fallida(s)\n";
         return 1;
