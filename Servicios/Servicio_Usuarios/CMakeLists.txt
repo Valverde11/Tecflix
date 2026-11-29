@@ -69,6 +69,7 @@ if(USER_SERVICE_ENABLE_POSTGRES)
     target_link_libraries(user_service_core PRIVATE "${PQXX_LIBRARY}" PostgreSQL::PostgreSQL)
     target_compile_definitions(user_service_core PUBLIC TECFLIX_USERS_POSTGRES=1)
     set_property(TARGET user_service_core PROPERTY CXX_STANDARD 20)
+endif()
 # PBKDF2 con OpenSSL si está instalado (usa SHA-NI, ~4.5x más rápido en x86); si no,
 # se queda mbedTLS. Ambos dan el mismo hash, ver src/security/password_hasher.cpp.
 # En macOS con Homebrew puede requerir -DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3).

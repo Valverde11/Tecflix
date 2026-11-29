@@ -187,16 +187,14 @@ int main() {
         std::atomic<bool> public_visibility{true};
         std::atomic<bool> mismatched_owner{false};
         std::atomic<int> bad_metadata{0};
-        httplib::Server metadata_server;
-        metadata_server.Get(R"(/api/metadata/videos/([a-f0-9]{32}))",
-            [&](const httplib::Request& req, httplib::Response& res) {
-                if (bad_metadata == 1) { res.status = 500; return; }
-                if (bad_metadata == 2) { res.set_content("{}", "application/json"); return; }
         std::atomic<int> metadata_calls{0};
         httplib::Server metadata_server;
         metadata_server.Get(R"(/api/metadata/videos/([a-f0-9]{32}))",
             [&](const httplib::Request& req, httplib::Response& res) {
                 ++metadata_calls;
+
+                if (bad_metadata == 1) { res.status = 500; return; }
+                if (bad_metadata == 2) { res.set_content("{}", "application/json"); return; }
                 if (!public_visibility &&
                     req.get_header_value("Authorization") != "Bearer " + kTokenA) {
                     res.status = 404; return;
