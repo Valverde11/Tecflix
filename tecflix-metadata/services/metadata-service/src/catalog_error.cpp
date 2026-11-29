@@ -7,6 +7,9 @@ namespace tecflix::metadata {
 CatalogError::CatalogError(Kind kind, std::string code, const std::string& message)
     : std::runtime_error(message), kind_(kind), code_(std::move(code)) {}
 
+    
+const std::string& CatalogError::code() const { return code_; }
+
 int CatalogError::HttpStatus() const {
   switch (kind_) {
     case Kind::kInvalid: return 400;

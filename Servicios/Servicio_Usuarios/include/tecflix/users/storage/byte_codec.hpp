@@ -27,7 +27,7 @@ class ByteWriter {
     bytes_.insert(bytes_.end(), value.begin(), value.end());
   }
 
-  const Bytes& Data() const { return bytes_; }
+  const Bytes& Data() const;
 
  private:
   void WriteLittleEndian(std::uint64_t value, std::size_t byte_count);

@@ -1,0 +1,7 @@
+[
+  {"name":"public_date_id","key":{"visibility":1,"uploaded_at":-1,"_id":-1}},
+  {"name":"public_title_id","key":{"visibility":1,"title":1,"_id":1},"collation":{"locale":"es","strength":2}},
+  {"name":"public_author_id","key":{"visibility":1,"owner_name":1,"_id":1},"collation":{"locale":"es","strength":2}},
+  {"name":"tag_date_id","key":{"tags":1,"visibility":1,"uploaded_at":-1,"_id":-1}},
+  {"name":"tag_title_id","key":{"tags":1,"visibility":1,"title":1,"_id":1},"collation":{"locale":"es","strength":2}}
+]

@@ -38,7 +38,7 @@ class PageFile {
   std::size_t MaxKeys() const { return 2 * static_cast<std::size_t>(degree_) - 1; }
   std::uint64_t RootPage() const { return root_page_; }
   void SetRootPage(std::uint64_t page);
-  std::uint64_t PageCount() const { return page_count_; }
+  std::uint64_t PageCount() const;
 
   BTreeNode ReadNode(std::uint64_t page);
   void WriteNode(const BTreeNode& node);

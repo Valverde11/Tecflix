@@ -22,7 +22,7 @@ ApiServer::ApiServer(CatalogService& service, std::string cors_origin,
   // Pool dinámico: con keep-alive cada cliente conectado ocupa un hilo (ver thread_pool.hpp).
   tecflix::http::ConfigureThreadPool(server_);
   ConfigureCors();
-  health_controller_.RegisterRoutes(server_);
+  health_controller_.RegisterRoutes(server_, [&service] { return service.StorageReady(); });
   video_controller_.RegisterRoutes(server_);
 }
 

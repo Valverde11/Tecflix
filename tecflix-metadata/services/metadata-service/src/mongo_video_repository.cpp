@@ -3,6 +3,7 @@
 #include <bsoncxx/json.hpp>
 #include <mongocxx/client.hpp>
 #include <mongocxx/collection.hpp>
+#include <mongocxx/database.hpp>
 #include <mongocxx/exception/exception.hpp>
 #include <mongocxx/exception/operation_exception.hpp>
 #include <mongocxx/instance.hpp>
@@ -229,6 +230,15 @@ MongoVideoRepository::MongoVideoRepository(const std::string& uri,
 }
 
 MongoVideoRepository::~MongoVideoRepository() = default;
+
+// Las rutas de escritura necesitan un primario. El controlador convierte los
+// errores de selección de servidor en HTTP 503.
+bool MongoVideoRepository::Ready() const {
+  const auto client = impl_->pool.acquire();
+  const auto command = ToBsonText(R"({"hello":1})");
+  const auto reply = (*client)["admin"].run_command(command.view());
+  return json::parse(bsoncxx::to_json(reply.view())).value("isWritablePrimary", false);
+}
 
 bool MongoVideoRepository::Insert(const Video& video) {
   const auto client = impl_->pool.acquire();

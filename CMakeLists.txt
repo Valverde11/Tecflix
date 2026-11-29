@@ -121,3 +121,20 @@ if(BUILD_TESTING AND NOT WIN32)
         httplib::httplib Threads::Threads tecflix_auth nlohmann_json::nlohmann_json)
     add_test(NAME StreamingQuotaIntegration COMMAND streaming-quota-integration-tests)
 endif()
+
+if(BUILD_TESTING AND UNIX)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME StreamingStartup COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/tecflix_v2_startup_test.py" $<TARGET_FILE:tecflix-api>)
+endif()
+
+if(BUILD_TESTING AND NOT WIN32 AND CMAKE_CXX_FLAGS MATCHES "-fprofile-instr-generate")
+    set_source_files_properties(tests/quota_client_tests.cpp PROPERTIES
+        COMPILE_OPTIONS "-fno-profile-instr-generate;-fno-coverage-mapping")
+    foreach(target streaming-auth-tests quota-client-tests upload-record-store-tests
+                   streaming-quota-integration-tests)
+        string(REPLACE "-" "_" entry "${target}")
+        target_sources(${target} PRIVATE tests/streaming_test_entry.cpp)
+        target_compile_definitions(${target} PRIVATE main=${entry} TECFLIX_TEST_ENTRY=${entry})
+    endforeach()
+endif()
