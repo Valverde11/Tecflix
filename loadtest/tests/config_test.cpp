@@ -25,6 +25,17 @@ void CheckThrows(const std::function<void()>& action, const char* description) {
     }
 }
 
+void CheckThrowsMessage(const std::function<void()>& action,
+                        const std::string& expected_message,
+                        const char* description) {
+    try {
+        action();
+        Check(false, description);
+    } catch (const std::invalid_argument& error) {
+        Check(error.what() == expected_message, description);
+    }
+}
+
 void TestLocalAndPrivateTargets() {
     using tecflix::loadtest::ParseTarget;
     Check(ParseTarget("http://127.0.0.1:8081").port == 8081,
@@ -88,6 +99,71 @@ void TestRecognizesLocalHostSuffixesAndPrivateIpv6() {
           "acepta rango ULA IPv6 fc");
     Check(ParseTarget("http://[fd00::1]").host == "fd00::1",
           "acepta rango ULA IPv6 fd");
+    Check(ParseTarget("http://api.localhost").host == "api.localhost",
+          "acepta sufijo reservado localhost");
+    Check(ParseTarget("http://[0:0:0:0:0:0:0:1]").host ==
+              "0:0:0:0:0:0:0:1",
+          "acepta loopback IPv6 expandido");
+    Check(ParseTarget("http://[FC00::1]").host == "fc00::1",
+          "normaliza mayúsculas antes de validar IPv6 ULA");
+}
+
+void TestPrivateIpv4BoundariesAndMalformedOctets() {
+    using tecflix::loadtest::ParseTarget;
+    const std::string unauthorized =
+        "El destino no es local ni privado; para un entorno autorizado "
+        "agregue el hostname exacto a LOADTEST_ALLOWED_HOSTS";
+
+    for (const auto* host : {"10.255.255.255", "127.255.255.255",
+                             "172.16.0.1", "172.31.255.255",
+                             "192.168.0.1"}) {
+        Check(ParseTarget(std::string("http://") + host).host == host,
+              "acepta límites incluidos de IPv4 privada");
+    }
+    for (const auto* host : {"172.15.0.1", "172.32.0.1",
+                             "192.167.1.1", "192.169.1.1",
+                             "256.1.1.1", "1.2.3", "1.2.3.4.5",
+                             "1..3.4", "1.2222.3.4", "1.x.3.4"}) {
+        CheckThrowsMessage(
+            [host] { ParseTarget(std::string("http://") + host); },
+            unauthorized, "rechaza IPv4 fuera de rangos privados o malformada");
+    }
+}
+
+void TestInvalidAuthorityHostAndPortMessages() {
+    using tecflix::loadtest::ParseTarget;
+    CheckThrowsMessage(
+        [] { ParseTarget("http://:80"); },
+        "El destino debe incluir un host",
+        "informa el error de host vacío");
+    CheckThrowsMessage(
+        [] { ParseTarget("http://bad_host.local"); },
+        "El host del destino no es válido",
+        "informa caracteres inválidos en host");
+    CheckThrowsMessage(
+        [] { ParseTarget("http://[::1]suffix"); },
+        "La autoridad de la URL no es válida",
+        "informa sufijo inválido en autoridad IPv6");
+    CheckThrowsMessage(
+        [] { ParseTarget("http://localhost:65536"); },
+        "El puerto debe estar entre 1 y 65535",
+        "informa puerto fuera de rango");
+    CheckThrowsMessage(
+        [] { ParseTarget("http://localhost:abc"); },
+        "El puerto debe estar entre 1 y 65535",
+        "informa puerto no numérico");
+}
+
+void TestInvalidEnumTextHasExplicitErrors() {
+    using namespace tecflix::loadtest;
+    CheckThrowsMessage(
+        [] { ToString(static_cast<Profile>(99)); },
+        "Perfil no reconocido",
+        "rechaza perfil que no pertenece al enum");
+    CheckThrowsMessage(
+        [] { ToString(static_cast<Scenario>(99)); },
+        "Escenario no reconocido",
+        "rechaza escenario que no pertenece al enum");
 }
 
 void TestProfilesAndBoundaries() {
@@ -170,6 +246,9 @@ int main() {
     TestExactExternalAllowlist();
     TestRejectsUnsafeOrMalformedUrls();
     TestRecognizesLocalHostSuffixesAndPrivateIpv6();
+    TestPrivateIpv4BoundariesAndMalformedOctets();
+    TestInvalidAuthorityHostAndPortMessages();
+    TestInvalidEnumTextHasExplicitErrors();
     TestProfilesAndBoundaries();
     if (failures != 0) {
         std::cerr << failures << " prueba(s) fallida(s)\n";
