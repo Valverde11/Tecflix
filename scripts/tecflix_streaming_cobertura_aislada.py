@@ -118,6 +118,11 @@ def main():
     root = Path(match.group(1)).resolve()
     tests_raw = run(["ctest", "--test-dir", str(build), "--show-only=json-v1"])
     actual = {t["name"] for t in json.loads(tests_raw)["tests"]}
+    missing = set(TESTS) - actual
+    if missing:
+        raise RuntimeError(
+            f"Faltan pruebas CTest obligatorias para cobertura: {sorted(missing)}. "
+            f"Presentes: {sorted(actual)}")
     if actual != set(TESTS):
         raise RuntimeError(f"La lista CTest difiere de la version revisada. Presentes: {sorted(actual)}. Esperadas: {sorted(TESTS)}")
     for test, binary in TESTS.items():
