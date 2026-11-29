@@ -115,11 +115,73 @@ Ajustar deliberadamente `--profile`, `--max-vus`, `--stage-seconds`, `--cooldown
 
 Cada ejecución crea un subdirectorio `run-<UTC timestamp>` dentro de `--output` con `comparison.json` y `comparison.csv`. JSON contiene configuración, métricas por etapa/ruta, diferencias entre topologías y primer nivel con fallos. CSV permite comparar solicitudes, errores, rechazos, throughput, p50/p95 y cambios porcentuales.
 
-La suite CTest incluye `TecflixLoadtestConfig`, `TecflixLoadtestMetrics`, `TecflixLoadtestRunner`, `TecflixLoadtestComparison`, `TecflixLoadtestReport` y `TecflixLoadtestCli`: cubre configuración/URLs/perfiles, histogramas y fallos, escenarios HTTP simulados, comparación, reportes JSON/CSV y argumentos. Se añadieron casos focalizados para validaciones del CLI/config, errores de configuración del runner y validación/continuación de niveles de comparación. El workflow raíz tiene un job dedicado que instala `nlohmann-json`, compila loadtest y ejecuta solo esos tests CTest en macOS con cobertura LLVM. `TECFLIX_COVERAGE=ON` requiere Clang e instrumenta el core y sus consumidores con `-fprofile-instr-generate` y `-fcoverage-mapping`; el job combina `.profraw`, exporta JSON con `llvm-cov`, aplica mínimo 90% con `observability/scripts/check_coverage.py` y sube `coverage.json` como artefacto por 7 días. CI no levanta servicios ni ejecuta carga real. La primera ejecución remota del job aún no está validada.
+La suite CTest incluye `TecflixLoadtestConfig`, `TecflixLoadtestMetrics`, `TecflixLoadtestRunner`, `TecflixLoadtestComparison`, `TecflixLoadtestReport` y `TecflixLoadtestCli`: cubre configuración/URLs/perfiles, histogramas y fallos, escenarios HTTP simulados, comparación, reportes JSON/CSV y argumentos. Se añadieron casos para límites IPv4/IPv6 y errores exactos de configuración/CLI; validaciones y cortes temporales del recorrido HTTP; estados y playlists inválidas; reportes vacíos y baseline cero; percentiles, umbrales y cooldowns. El workflow raíz tiene un job dedicado que instala `nlohmann-json`, compila loadtest y ejecuta solo esos tests CTest en macOS con cobertura LLVM. `TECFLIX_COVERAGE=ON` requiere Clang e instrumenta el core y sus consumidores con `-fprofile-instr-generate` y `-fcoverage-mapping`; el job combina `.profraw`, exporta JSON con `llvm-cov`, aplica mínimo 90% con `observability/scripts/check_coverage.py` y sube `coverage.json` como artefacto por 7 días. CI no levanta servicios ni ejecuta carga real. La primera ejecución remota del job aún no está validada.
 
 **Validación local histórica del 2026-11-28 (Arch Linux, GCC 16.2.1, CMake 4.5.1):** build completo del CMake raíz correcto; CTest completo pasó 10/10. Con `--coverage`/gcov, excluyendo cabeceras de STL y nlohmann-json, se midieron 752/813 líneas ejecutadas (92,50%) en los seis `.cpp` de `loadtest/src/`. Por archivo: `cli.cpp` 91,19%, `comparison.cpp` 96,36%, `config.cpp` 98,63%, `metrics.cpp` 98,25%, `report.cpp` 92,86% y `runner.cpp` 86,84%. Esta cifra es local y anterior al job LLVM. El workflow ahora aplica el umbral LLVM de 90%; su primera ejecución remota sigue pendiente.
 
 La validación anterior corresponde al estado previo de la restricción por perfil y no representa el resultado de cobertura LLVM de CI. La primera ejecución del job dedicado debe revisarse en GitHub; no se declara que el umbral haya pasado antes de recibir ese resultado.
+
+**Cobertura de ramas ampliada — pendiente de validación:** el equipo reportó como baseline Linux con Clang 18 435/560 ramas cubiertas (77,68%) y 125 lados sin cubrir, todos en `loadtest/src/`; el job macOS reportó 78,39%. Se agregaron tests focalizados para esos caminos. Estos porcentajes y el inventario son datos reportados por el equipo, no una medición regenerada en esta sesión. El resultado actual, incluido si alcanza 90%, solo puede confirmarse después de compilar, ejecutar CTest y medir en Linux/macOS.
+
+Para repetir la medición Linux desde la raíz del repositorio (Clang, LLVM y Ninja deben estar instalados):
+
+```bash
+cmake -S loadtest -B build/cov-loadtest -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DTECFLIX_COVERAGE=ON \
+  -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang
+cmake --build build/cov-loadtest --parallel 3
+cd build/cov-loadtest
+rm -f coverage-*.profraw
+LLVM_PROFILE_FILE=$PWD/coverage-%p.profraw ctest --output-on-failure
+llvm-profdata merge -sparse coverage-*.profraw -o coverage.profdata
+llvm-cov export ./tecflix-loadtest-config-tests \
+  -object ./tecflix-loadtest-metrics-tests \
+  -object ./tecflix-loadtest-runner-tests \
+  -object ./tecflix-loadtest-comparison-tests \
+  -object ./tecflix-loadtest-report-tests \
+  -object ./tecflix-loadtest-cli-tests \
+  -instr-profile=coverage.profdata \
+  -ignore-filename-regex='_deps|/tests/|/usr/|Developer|third_party' \
+  > coverage.json
+python3 ../../observability/scripts/check_coverage.py coverage.json --minimum 90
+```
+
+En macOS, usa Apple Clang y sustituye los comandos LLVM por `xcrun`; instala `nlohmann-json` con Homebrew:
+
+```bash
+brew install nlohmann-json
+cmake -S loadtest -B build/cov-loadtest -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DTECFLIX_COVERAGE=ON \
+  -DCMAKE_PREFIX_PATH="$(brew --prefix nlohmann-json)"
+cmake --build build/cov-loadtest --parallel 3
+cd build/cov-loadtest
+rm -f coverage-*.profraw
+LLVM_PROFILE_FILE=$PWD/coverage-%p.profraw ctest --output-on-failure
+xcrun llvm-profdata merge -sparse coverage-*.profraw -o coverage.profdata
+xcrun llvm-cov export ./tecflix-loadtest-config-tests \
+  -object ./tecflix-loadtest-metrics-tests \
+  -object ./tecflix-loadtest-runner-tests \
+  -object ./tecflix-loadtest-comparison-tests \
+  -object ./tecflix-loadtest-report-tests \
+  -object ./tecflix-loadtest-cli-tests \
+  -instr-profile=coverage.profdata \
+  -ignore-filename-regex='_deps|/tests/|/usr/|Developer|third_party' \
+  > coverage.json
+python3 ../../observability/scripts/check_coverage.py coverage.json --minimum 90
+```
+
+Para listar lados sin cubrir, desde `build/cov-loadtest`, usa `llvm-cov show` (o `xcrun llvm-cov show` en macOS) con los mismos seis binarios `-object` y `-instr-profile=coverage.profdata`, añade `-show-branches=count` y filtra:
+
+```bash
+llvm-cov show ./tecflix-loadtest-config-tests \
+  -object ./tecflix-loadtest-metrics-tests \
+  -object ./tecflix-loadtest-runner-tests \
+  -object ./tecflix-loadtest-comparison-tests \
+  -object ./tecflix-loadtest-report-tests \
+  -object ./tecflix-loadtest-cli-tests \
+  -instr-profile=coverage.profdata -show-branches=count \
+  | grep -B 4 -E 'Branch.*(True: 0|False: 0)'
+```
 
 ## 6. Topologías locales provisionales
 
