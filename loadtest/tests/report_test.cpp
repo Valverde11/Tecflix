@@ -3,6 +3,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -19,6 +20,17 @@ void Check(bool condition, const char* description) {
     if (!condition) {
         ++failures;
         std::cerr << "FALLO: " << description << '\n';
+    }
+}
+
+void CheckThrowsMessage(const std::function<void()>& action,
+                        const std::string& expected,
+                        const char* description) {
+    try {
+        action();
+        Check(false, description);
+    } catch (const std::exception& error) {
+        Check(error.what() == expected, description);
     }
 }
 
@@ -95,6 +107,9 @@ void TestWritesValidJsonAndCsvComparisonReports() {
         Check(report.at("targets").at("single").at("users") ==
                   "http://127.0.0.1:8081",
               "incluye el destino single");
+        Check(report.at("targets").at("single").at("metadata") == "" &&
+                  report.at("targets").at("single").at("streaming") == "",
+              "serializa metadata y streaming ausentes como cadenas vacías");
         Check(report.at("stages").size() == 1, "incluye la etapa");
         Check(report.at("stages").at(0).at("virtual_users") == 5,
               "incluye la concurrencia");
@@ -145,14 +160,101 @@ void TestRejectsUnwritableReportDirectory() {
         WriteComparisonReport(blocker / "child", "smoke", "login",
                               config, config,
                               {{1, MakeStage(200, 1.0), MakeStage(200, 1.0)}});
-    } catch (const std::runtime_error&) {
-        rejected = true;
+    } catch (const std::runtime_error& error) {
+        rejected = std::string(error.what()).find(
+                      "No se pudo crear el directorio de resultados:") == 0;
     }
-    Check(rejected, "reporta error cuando la ruta de salida no es escribible");
+    Check(rejected,
+          "reporta el error de directorio no escribible con prefijo esperado");
 
     std::error_code error;
     std::filesystem::remove_all(parent, error);
     Check(!error, "limpia el directorio temporal de error");
+}
+
+void TestSummarizeHandlesZeroElapsedAndNoRequests() {
+    StageResult empty;
+    const auto empty_summary = Summarize(empty);
+    Check(empty_summary.requests == 0 && empty_summary.failures == 0,
+          "resumen vacío conserva cero solicitudes y fallos");
+    Check(empty_summary.requests_per_second == 0.0 &&
+              empty_summary.failure_percent == 0.0,
+          "evita dividir cuando no hay duración ni solicitudes");
+    Check(empty_summary.p50_milliseconds == 0.0 &&
+              empty_summary.p95_milliseconds == 0.0,
+          "resumen vacío produce percentiles cero");
+
+    StageResult no_elapsed = MakeStage(200, 0.0);
+    const auto no_elapsed_summary = Summarize(no_elapsed);
+    Check(no_elapsed_summary.requests == 2 &&
+              no_elapsed_summary.requests_per_second == 0.0,
+          "con solicitudes y duración cero el throughput es cero");
+    Check(no_elapsed_summary.failure_percent == 0.0,
+          "con solicitudes exitosas el porcentaje de fallos es cero");
+}
+
+void TestZeroBaselineWritesEmptyPercentageChanges() {
+    const auto directory = UniqueTempPath("tecflix-loadtest-zero-baseline");
+    PairedStageResult pair;
+    pair.virtual_users = 1;
+    pair.single.elapsed_seconds = 0.0;
+    pair.dual = MakeStage(200, 1.0);
+
+    WorkloadConfig config;
+    config.users = ParseTarget("http://127.0.0.1:8081");
+    WriteComparisonReport(directory, "fixed", "login", config, config, {pair});
+
+    const auto report = nlohmann::json::parse(
+        std::ifstream(directory / "comparison.json"));
+    Check(report.at("stages").at(0).at("change_percent").at("p95") == "",
+          "JSON deja vacío el cambio p95 cuando baseline vale cero");
+    Check(report.at("stages").at(0).at("change_percent")
+                  .at("requests_per_second") == "",
+          "JSON deja vacío el cambio throughput cuando baseline vale cero");
+
+    std::ifstream csv_file(directory / "comparison.csv");
+    const std::string csv((std::istreambuf_iterator<char>(csv_file)),
+                          std::istreambuf_iterator<char>());
+    Check(csv.find("1,0,2,0,0,0,0,0,") != std::string::npos,
+          "CSV conserva resultados cuando la topología baseline no tuvo carga");
+
+    std::error_code error;
+    std::filesystem::remove_all(directory, error);
+    Check(!error, "limpia el directorio temporal de baseline cero");
+}
+
+void TestRejectsExistingReportFilesWithExpectedMessage() {
+    const auto directory = UniqueTempPath("tecflix-loadtest-existing-report");
+    PairedStageResult pair;
+    pair.virtual_users = 1;
+    pair.single = MakeStage(200, 1.0);
+    pair.dual = MakeStage(200, 1.0);
+    WorkloadConfig config;
+    config.users = ParseTarget("http://127.0.0.1:8081");
+
+    WriteComparisonReport(directory, "fixed", "login", config, config, {pair});
+    CheckThrowsMessage(
+        [&] {
+            WriteComparisonReport(directory, "fixed", "login", config, config,
+                                  {pair});
+        },
+        "El directorio ya contiene un reporte; elija una ruta nueva",
+        "rechaza sobrescribir reportes existentes");
+
+    std::error_code error;
+    std::filesystem::remove_all(directory, error);
+    Check(!error, "limpia el directorio temporal de reporte existente");
+}
+
+void TestRejectsEmptyComparisonWithExpectedMessage() {
+    WorkloadConfig config;
+    CheckThrowsMessage(
+        [&] {
+            WriteComparisonReport(std::filesystem::temp_directory_path(),
+                                  "smoke", "login", config, config, {});
+        },
+        "No hay etapas para reportar",
+        "informa que no hay etapas para reportar");
 }
 
 void TestReportsCapacityStopStageAndCriteria() {
@@ -197,6 +299,10 @@ int main() {
     TestWritesValidJsonAndCsvComparisonReports();
     TestRejectsUnwritableReportDirectory();
     TestReportsCapacityStopStageAndCriteria();
+    TestSummarizeHandlesZeroElapsedAndNoRequests();
+    TestZeroBaselineWritesEmptyPercentageChanges();
+    TestRejectsExistingReportFilesWithExpectedMessage();
+    TestRejectsEmptyComparisonWithExpectedMessage();
     if (failures != 0) {
         std::cerr << failures << " prueba(s) fallida(s)\n";
         return 1;
