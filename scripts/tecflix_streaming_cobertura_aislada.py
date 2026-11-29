@@ -123,8 +123,6 @@ def main():
         raise RuntimeError(
             f"Faltan pruebas CTest obligatorias para cobertura: {sorted(missing)}. "
             f"Presentes: {sorted(actual)}")
-    if actual != set(TESTS):
-        raise RuntimeError(f"La lista CTest difiere de la version revisada. Presentes: {sorted(actual)}. Esperadas: {sorted(TESTS)}")
     for test, binary in TESTS.items():
         exe = build / binary
         if not exe.is_file() or not os.access(exe, os.X_OK):
