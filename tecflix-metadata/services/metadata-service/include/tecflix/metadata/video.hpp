@@ -56,6 +56,7 @@ struct VideoQuery {
   int page_size = 20;
 };
 
+// Una página del catálogo.
 struct VideoPage {
   std::vector<Video> items;
   std::int64_t total = 0;  // total que cumple el filtro, no solo los de esta página

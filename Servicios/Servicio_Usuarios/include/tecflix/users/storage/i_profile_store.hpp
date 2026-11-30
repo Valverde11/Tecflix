@@ -9,7 +9,7 @@
 
 namespace tecflix::users {
 
-// Field-level changes. Missing values leave the current database value intact.
+// Cambios campo por campo: lo que viene vacío conserva el valor actual.
 struct ProfilePatch {
   std::optional<std::string> username;
   std::optional<std::string> email;
@@ -17,11 +17,14 @@ struct ProfilePatch {
   std::optional<std::array<std::uint8_t, UserRecord::kSaltSize>> salt;
 };
 
+// Resultado de aplicar un ProfilePatch: el estado y, si salió bien, el usuario ya actualizado.
 struct ProfilePatchResult {
   WriteStatus status = WriteStatus::kNotFound;
   std::optional<UserRecord> user;
 };
 
+// Actualiza solo los campos pedidos en una sola operación atómica (PostgreSQL). En modo
+// archivo UserService lee el registro, lo modifica y llama a IUserRepository::Update.
 class IProfileStore {
  public:
   virtual ~IProfileStore() = default;

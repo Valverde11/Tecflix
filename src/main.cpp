@@ -1,3 +1,19 @@
+// Punto de entrada de la API de streaming. Lee la configuración del entorno, arma el
+// VideoService y atiende HTTP hasta que el proceso termina.
+//
+// Variables de entorno:
+//   AUTH_SECRET                        secreto JWT compartido con users (>= 32 bytes, obligatorio)
+//   TECFLIX_PORT                       puerto HTTP (8080 si falta o no es válido)
+//   TECFLIX_STORAGE                    carpeta de videos ("data")
+//   TECFLIX_FFMPEG                     ejecutable de FFmpeg ("ffmpeg")
+//   CORS_ORIGIN                        origen web permitido (vacío = web local :5173)
+//   TECFLIX_ENABLE_QUOTAS=1            cobrar la cuota en users; requiere SERVICE_SECRET y
+//                                      TECFLIX_USER_SERVICE_HOST/PORT (127.0.0.1:8081)
+//   TECFLIX_ENABLE_METADATA_AUTH=1     preguntar la visibilidad a metadata en
+//                                      TECFLIX_METADATA_HOST/PORT (127.0.0.1:8082)
+//   TECFLIX_METADATA_CACHE_SECONDS     caché de esa visibilidad, 0-3600 s (0 = sin caché)
+//   TECFLIX_STREAMING_EXCLUSIVE_STORAGE=1  impide que dos procesos escriban la misma carpeta
+//   TECFLIX_HTTP_MAX_THREADS           máximo de hilos HTTP (ver shared/http/thread_pool.hpp)
 #include "tecflix/VideoService.h"
 #include "tecflix/QuotaClient.h"
 #include "shared/http/thread_pool.hpp"
@@ -12,6 +28,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -27,6 +44,9 @@ namespace {
 constexpr std::uint64_t kMaxUploadBytes = 2ULL * 1024 * 1024 * 1024;
 
 #ifndef _WIN32
+// Bloqueo exclusivo (flock) sobre la carpeta de videos: evita que dos instancias de
+// streaming escriban los mismos archivos a la vez (escenario V2 con almacenamiento
+// compartido). Se libera al cerrar el descriptor.
 class StorageWriterLock {
 public:
     ~StorageWriterLock() {
@@ -37,8 +57,8 @@ public:
         std::error_code error;
         std::filesystem::create_directories(storage, error);
         if (error) return false;
-        // FFmpeg inherits this descriptor. After an API crash the lock stays
-        // held until any surviving transcoder has stopped writing.
+        // FFmpeg hereda este descriptor: si la API se cae, el bloqueo sigue tomado hasta
+        // que termine cualquier transcodificación que quedó escribiendo.
         fd_ = open((storage / ".tecflix-writer.lock").c_str(), O_CREAT | O_RDWR, 0600);
         return fd_ >= 0 && flock(fd_, LOCK_EX | LOCK_NB) == 0;
     }
@@ -62,14 +82,18 @@ std::string environment_variable(const char* name, const char* fallback) {
 #endif
 }
 
-unsigned short server_port() {
-    const auto value = environment_variable("TECFLIX_PORT", "");
-    if (value.empty()) return 8080;
-
+// Puerto TCP válido (1-65535) escrito en `text`, o nada si el texto no lo es.
+std::optional<int> parse_port(const std::string& text) {
     char* end = nullptr;
-    const long port = std::strtol(value.c_str(), &end, 10);
-    if (end == value.c_str() || *end != '\0' || port < 1 || port > 65535) return 8080;
-    return static_cast<unsigned short>(port);
+    const long port = std::strtol(text.c_str(), &end, 10);
+    if (end == text.c_str() || *end != '\0' || port < 1 || port > 65535) return std::nullopt;
+    return static_cast<int>(port);
+}
+
+unsigned short server_port() {
+    constexpr unsigned short kDefaultPort = 8080;
+    const auto port = parse_port(environment_variable("TECFLIX_PORT", ""));
+    return port ? static_cast<unsigned short>(*port) : kDefaultPort;
 }
 
 } // namespace
@@ -95,28 +119,23 @@ int main() {
             return 1;
         }
         const auto quota_host = environment_variable("TECFLIX_USER_SERVICE_HOST", "127.0.0.1");
-        const auto port_string = environment_variable("TECFLIX_USER_SERVICE_PORT", "8081");
-        char* end = nullptr;
-        const long port = std::strtol(port_string.c_str(), &end, 10);
-        if (end == port_string.c_str() || *end != '\0' || port < 1 || port > 65535) {
+        const auto port = parse_port(environment_variable("TECFLIX_USER_SERVICE_PORT", "8081"));
+        if (!port) {
             std::cerr << "Invalid TECFLIX_USER_SERVICE_PORT\n";
             return 1;
         }
-        quota_client = std::make_shared<tecflix::QuotaClient>(
-            quota_host, static_cast<int>(port), service_secret);
+        quota_client = std::make_shared<tecflix::QuotaClient>(quota_host, *port, service_secret);
     }
     std::string metadata_host;
     int metadata_port = 0;
     if (environment_variable("TECFLIX_ENABLE_METADATA_AUTH", "0") == "1") {
         metadata_host = environment_variable("TECFLIX_METADATA_HOST", "127.0.0.1");
-        const auto port_string = environment_variable("TECFLIX_METADATA_PORT", "8082");
-        char* end = nullptr;
-        const long parsed = std::strtol(port_string.c_str(), &end, 10);
-        if (end == port_string.c_str() || *end != '\0' || parsed < 1 || parsed > 65535) {
+        const auto port = parse_port(environment_variable("TECFLIX_METADATA_PORT", "8082"));
+        if (!port) {
             std::cerr << "Invalid TECFLIX_METADATA_PORT\n";
             return 1;
         }
-        metadata_port = static_cast<int>(parsed);
+        metadata_port = *port;
     }
     // Segundos que streaming recuerda la visibilidad de un video confirmada por
     // metadata (0 = preguntar siempre). Es también el tiempo máximo que tarda en
@@ -135,7 +154,7 @@ int main() {
             metadata_cache_seconds = parsed;
         }
     }
- #ifndef _WIN32
+#ifndef _WIN32
     StorageWriterLock writer_lock;
     if (environment_variable("TECFLIX_STREAMING_EXCLUSIVE_STORAGE", "0") == "1" &&
         !writer_lock.acquire(storage)) {

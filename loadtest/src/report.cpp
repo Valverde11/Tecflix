@@ -1,3 +1,4 @@
+// Resumen por topología y escritura del reporte JSON/CSV (ver report.hpp).
 #include "tecflix/loadtest/report.hpp"
 
 #include <nlohmann/json.hpp>

@@ -8,9 +8,7 @@
 
 namespace tecflix::users {
 
-// Registro persistente PREPARE/COMMIT para las futuras operaciones de cuota.
-// No modifica el consumo del usuario; la coordinación con users.dat se hará
-// en el paso siguiente. No usar dos procesos contra el mismo directorio.
+// Una operación de cuota anotada en el diario (quota_operations.log).
 struct QuotaOperation {
   std::string operation_id;
   std::uint64_t user_id = 0;
@@ -20,6 +18,11 @@ struct QuotaOperation {
   bool committed = false;
 };
 
+// Diario PREPARE/COMMIT que hace idempotentes las operaciones de cuota en modo archivo.
+// UserService anota PREPARE antes de cambiar users.dat y COMMIT después; si el proceso
+// cae en medio, al arrancar se ve qué operaciones quedaron a medias y se completan.
+// Este diario no cambia el consumo del usuario por sí mismo. No usar dos procesos
+// contra el mismo directorio.
 class QuotaOperationJournal {
  public:
   explicit QuotaOperationJournal(std::filesystem::path path);

@@ -1,3 +1,4 @@
+// Validación de destinos y armado de etapas (ver config.hpp).
 #include "tecflix/loadtest/config.hpp"
 
 #include <algorithm>
@@ -187,6 +188,8 @@ std::vector<Stage> BuildStages(const RunSettings& settings) {
         return {{settings.max_virtual_users, settings.stage_duration}};
     }
 
+    // Escalera de capacity: se recorta a max_virtual_users y al tope del escenario, y se
+    // quitan los niveles repetidos.
     std::vector<std::uint32_t> levels{1, 8, 32, 64, 128, 160, 200,
                                      settings.max_virtual_users};
     const auto max_vus = MaxVirtualUsers(settings.scenario);

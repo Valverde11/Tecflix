@@ -50,6 +50,9 @@ namespace tecflix::telemetry {
             }
     };
 
+    // Telemetría de un proceso: crea los exportadores OTLP de métricas y trazas hacia el
+    // Collector y entrega los objetos para anotar cada petición. Crear una sola al arrancar
+    // y mantenerla viva mientras el servidor atiende; al destruirse envía lo pendiente.
     class Telemetry {
         public:
             explicit Telemetry(const Config& config);

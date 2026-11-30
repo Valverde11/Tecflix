@@ -18,9 +18,12 @@ extern "C" {
 
 namespace tecflix::auth {
 namespace {
+// Encabezado {"alg":"HS256","typ":"JWT"} ya codificado: se exige este exacto, así nadie
+// puede cambiar el algoritmo (por ejemplo a "none").
 constexpr char kHeader[] = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
-constexpr std::size_t kSignatureSize = 32;
+constexpr std::size_t kSignatureSize = 32;  // HMAC-SHA256
 
+// Base64url (el alfabeto de los JWT: '-' y '_' sin '=') a bytes. Nada si no es válido.
 std::optional<std::string> DecodeBase64Url(const std::string& input) {
   if (input.find_first_of("+/=") != std::string::npos ||
       input.size() % 4 == 1) return std::nullopt;
@@ -55,6 +58,7 @@ std::string EncodeBase64Url(const std::string& input) {
   return result;
 }
 
+// Firma HMAC-SHA256 de "encabezado.carga", en base64url, igual que la calcula users.
 std::string Signature(const std::string& secret, const std::string& text) {
   std::string result(kSignatureSize, '\0');
   if (mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
@@ -66,6 +70,7 @@ std::string Signature(const std::string& secret, const std::string& text) {
   return EncodeBase64Url(result);
 }
 
+// Lee sub (id numérico > 0, como texto), username y exp. Nada si falta o sobra algo raro.
 std::optional<JwtClaims> ParseClaims(const std::string& payload) {
   const auto json = nlohmann::json::parse(payload, nullptr, false);
   if (!json.is_object()) return std::nullopt;
@@ -97,6 +102,7 @@ JwtValidator::JwtValidator(std::string secret, Clock clock)
 }
 
 std::optional<JwtClaims> JwtValidator::Validate(const std::string& token) const {
+  // Orden deliberado: primero la firma; solo si es correcta se decodifica la carga.
   const auto dot = token.rfind('.');
   if (dot == std::string::npos) return std::nullopt;
   const auto signing_input = token.substr(0, dot);

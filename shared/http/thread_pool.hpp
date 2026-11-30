@@ -10,18 +10,20 @@
 
 namespace tecflix::http {
 
-// Default upper bound for HTTP worker threads.
+// Pool de hilos HTTP que comparten las tres APIs (optimización O3 de la V2).
+
+// Máximo de hilos HTTP por defecto.
 //
-// cpp-httplib serves each connection on one pool thread and, with keep-alive, that
-// thread stays blocked while the connection is idle waiting for the next request
-// (up to 5 s). If there are more connected clients than threads, the extra requests
-// wait in the pool queue until the client times out; they never reach a handler, so
-// the per-route metrics do not show them. httplib's own default limit is 4x the base
-// (60 threads on a 16-thread CPU), which 64 keep-alive clients already exceed.
+// cpp-httplib atiende cada conexión en un hilo del pool y, con keep-alive, ese hilo se
+// queda bloqueado mientras la conexión espera la siguiente petición (hasta 5 s). Si hay
+// más clientes conectados que hilos, las peticiones de más esperan en la cola del pool
+// hasta que el cliente se rinde; nunca llegan a un manejador, así que las métricas por
+// ruta no las muestran. El límite propio de httplib es 4 veces la base (60 hilos en una
+// CPU de 16), y 64 clientes con keep-alive ya lo superan.
 inline constexpr std::size_t kDefaultMaxThreads = 128;
 
-// Reads TECFLIX_HTTP_MAX_THREADS (positive integer); invalid values fall back to the
-// default with a warning. Never returns less than base_threads.
+// Lee TECFLIX_HTTP_MAX_THREADS (entero positivo). Si no es válido usa el valor por
+// defecto y avisa por stderr. Nunca devuelve menos que base_threads.
 inline std::size_t MaxThreadsFromEnv(std::size_t base_threads) {
     std::string value;
 #ifdef _WIN32
@@ -48,13 +50,13 @@ inline std::size_t MaxThreadsFromEnv(std::size_t base_threads) {
     return std::max(base_threads, max_threads);
 }
 
-// Installs a dynamic pool: httplib's default base size (max(8, cores - 1)) stays
-// resident, and extra threads are created on demand up to MaxThreadsFromEnv(); the
-// extra ones exit after CPPHTTPLIB_THREAD_POOL_IDLE_TIMEOUT seconds without work.
+// Instala un pool dinámico: la base de httplib (max(8, núcleos - 1)) queda siempre viva y
+// se crean hilos extra a demanda hasta MaxThreadsFromEnv(); los extra terminan tras
+// CPPHTTPLIB_THREAD_POOL_IDLE_TIMEOUT segundos sin trabajo. Llamar antes de listen().
 inline void ConfigureThreadPool(httplib::Server& server) {
     const std::size_t base_threads = CPPHTTPLIB_THREAD_POOL_COUNT;
     const std::size_t max_threads = MaxThreadsFromEnv(base_threads);
-    // httplib takes ownership of the returned queue.
+    // httplib se queda con la cola que devolvemos y la libera él.
     server.new_task_queue = [base_threads, max_threads] {
         return new httplib::ThreadPool(base_threads, max_threads);
     };

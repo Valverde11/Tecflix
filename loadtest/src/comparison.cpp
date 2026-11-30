@@ -1,3 +1,4 @@
+// Comparación single contra dual y criterios de degradación (ver comparison.hpp).
 #include "tecflix/loadtest/comparison.hpp"
 #include "tecflix/loadtest/report.hpp"
 
@@ -65,6 +66,7 @@ std::vector<PairedStageResult> ComparisonRunner::Run(
         pair.virtual_users = stage.virtual_users;
         pair.max_failure_percent = config.max_failure_percent;
         pair.max_p95_ms = config.max_p95_ms;
+        // Etapas pares: single primero; impares: dual primero.
         const bool single_first = index % 2 == 0;
         if (single_first) {
             pair.single = runner.Run(config.single, stage);

@@ -18,7 +18,7 @@ El servicio guarda usuarios y tres índices B-tree en archivos locales. El repos
 ### Alternativa U2: repositorio compartido de base de datos
 
 - **Descripción:** implementar un repositorio remoto como fuente de verdad (por ejemplo MongoDB) y mantener la interfaz de dominio; decidir por separado si el B-tree se elimina o se conserva como índice local derivado.
-- **Archivos que tocaría:** agregar implementación/fábrica de repositorio bajo `Servicios/Servicio_Usuarios/include/tecflix/users/storage/` y `src/storage/`; adaptar `src/main.cpp`, configuración, CMake/dependencias y pruebas; revisar `Documentacion/SPEC.md` porque hoy exige persistencia binaria y árbol B en disco.
+- **Archivos que tocaría:** agregar implementación/fábrica de repositorio bajo `Servicios/Servicio_Usuarios/include/tecflix/users/storage/` y `src/storage/`; adaptar `src/main.cpp`, configuración, CMake/dependencias y pruebas; revisar `SPEC.md` (raíz) porque hoy exige persistencia binaria y árbol B en disco.
 - **Riesgos:** cambiar el requisito académico de persistencia si el B-tree deja de ser fuente de verdad; migración de datos, unicidad de username/email, cuotas, transacciones y operación segura del driver.
 - **Esfuerzo:** muy alto; es un cambio de backend y de despliegue, no solo de Compose.
 - **Efecto en load test:** ambas réplicas consultarían la misma fuente; se podrían comparar lecturas y escrituras con consistencia compartida.

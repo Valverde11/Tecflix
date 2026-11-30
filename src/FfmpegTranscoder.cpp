@@ -26,6 +26,8 @@ int FfmpegTranscoder::transcode(const std::filesystem::path& input,
                                const std::filesystem::path& output_directory) const {
     const auto playlist = output_directory / "index.m3u8";
     const auto segments = output_directory / "segment_%05d.ts";
+    // Primera pista de video y, si existe, la primera de audio. H.264 "veryfast" con calidad
+    // constante (crf 23), audio AAC a 128 kb/s, segmentos de 6 s y playlist VOD completa.
     std::vector<std::string> arguments{
         executable_, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-i", input.u8string(), "-map", "0:v:0", "-map", "0:a:0?",
@@ -35,7 +37,10 @@ int FfmpegTranscoder::transcode(const std::filesystem::path& input,
         "-hls_base_url", "segments/",
         "-hls_segment_filename", segments.u8string(), playlist.u8string()};
 
+    // Se lanza el proceso directamente (sin shell), así un nombre de archivo nunca se
+    // interpreta como comando.
 #ifdef _WIN32
+    // Windows necesita los argumentos en UTF-16.
     std::vector<std::wstring> wide_arguments;
     wide_arguments.reserve(arguments.size());
     for (const auto& argument : arguments) {

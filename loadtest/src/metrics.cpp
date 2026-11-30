@@ -1,3 +1,4 @@
+// Histograma de latencias y métricas por ruta (ver metrics.hpp).
 #include "tecflix/loadtest/metrics.hpp"
 
 #include <cmath>
@@ -5,6 +6,7 @@
 
 namespace tecflix::loadtest {
 
+// Cubeta i = valores en (2^(i-1), 2^i] µs; la 0 guarda 0 y 1 µs y la última todo lo demás.
 void LatencyHistogram::Observe(std::uint64_t microseconds) noexcept {
     std::size_t bucket = 0;
     if (microseconds > 1) {
@@ -29,6 +31,7 @@ std::uint64_t LatencyHistogram::Count() const noexcept {
     return count_;
 }
 
+// percentile en (0, 1]: 0.95 = p95. Devuelve el límite superior de la cubeta donde cae.
 double LatencyHistogram::PercentileMilliseconds(double percentile) const {
     if (!(percentile > 0.0 && percentile <= 1.0)) {
         throw std::invalid_argument("El percentil debe estar en el intervalo (0, 1]");

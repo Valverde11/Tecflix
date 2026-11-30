@@ -1,3 +1,4 @@
+// Interpretación de argumentos y variables LOADTEST_* (ver cli.hpp).
 #include "tecflix/loadtest/cli.hpp"
 
 #include <cmath>
