@@ -1,12 +1,15 @@
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
 const PASSWORD = 'clave-segura-e2e';
 const VIDEO_TITLE = 'Clase de arboles B';
+const UPDATED_VIDEO_TITLE = 'Clase de arboles B editada';
 // Con las APIs reales hace falta un video de verdad para transcodificar (E2E_VIDEO_FILE).
 const VIDEO_FILE = process.env.E2E_VIDEO_FILE;
 const USES_REAL_VIDEO_APIS = process.env.E2E_MOCK_VIDEO_APIS === 'false';
+const METADATA_API_URL = process.env.E2E_METADATA_API_URL ?? 'http://localhost:8082';
 // Transcodificar un video real puede tardar; con los simuladores la respuesta es inmediata.
 const PLAYBACK_TIMEOUT_MS = USES_REAL_VIDEO_APIS ? 120_000 : 10_000;
 const HAVE_CURRENT_DATA = 2;
@@ -52,8 +55,72 @@ async function logIn(page: Page, username: string) {
   });
 }
 
-test('registro → login → subir → reproducir', async ({ page }) => {
+async function sessionToken(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const saved = window.sessionStorage.getItem('tecflix.session');
+    if (saved === null) throw new Error('No hay sesión E2E en sessionStorage');
+    const session = JSON.parse(saved) as { token?: unknown };
+    if (typeof session.token !== 'string') throw new Error('La sesión E2E no contiene token');
+    return session.token;
+  });
+}
+
+async function metadataRequest(
+  page: Page,
+  token: string,
+  method: 'POST' | 'DELETE',
+  videoId: string | null,
+  video?: Record<string, unknown>,
+): Promise<number> {
+  const url = `${METADATA_API_URL}/api/metadata/videos${videoId === null ? '' : `/${videoId}`}`;
+  const headers = { Authorization: `Bearer ${token}` };
+  if (method === 'POST') {
+    return (await page.request.post(url, { headers, data: video })).status();
+  }
+  return (await page.request.delete(url, { headers })).status();
+}
+
+async function seedCatalogPageFixtures(page: Page, token: string): Promise<string[]> {
+  const ids: string[] = [];
+  for (let index = 0; index < 10; index += 1) {
+    const videoId = randomBytes(16).toString('hex');
+    const title = `ZZZ E2E catalog item ${String(index).padStart(2, '0')}`;
+    const status = await metadataRequest(page, token, 'POST', null, {
+      id: videoId,
+      title,
+      description: 'Disposable pagination fixture',
+      topic: 'testing',
+      tags: [],
+      duration_seconds: 1,
+      size_bytes: 64,
+      visibility: 'public',
+    });
+    expect(status, `metadata fixture ${title}`).toBe(201);
+    ids.push(videoId);
+  }
+  return ids;
+}
+
+test('registro → login → subir → transcodificar → catalogar → editar → borrar → cuota', async ({ page }) => {
   const username = uniqueUsername();
+  let streamingUploads = 0;
+  let quotaIsFull = false;
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/videos') {
+      streamingUploads += 1;
+    }
+  });
+  await page.route('**/quota', async (route) => {
+    if (!quotaIsFull) {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ quotaBytes: 100, usedBytes: 100 }),
+    });
+  });
 
   await test.step('registro', async () => {
     await register(page, username);
@@ -88,4 +155,67 @@ test('registro → login → subir → reproducir', async ({ page }) => {
         .toBeGreaterThanOrEqual(HAVE_CURRENT_DATA);
     }
   });
+
+  const token = await sessionToken(page);
+  const catalogIds = USES_REAL_VIDEO_APIS
+    ? await seedCatalogPageFixtures(page, token)
+    : [];
+  const firstCatalogTitle = USES_REAL_VIDEO_APIS
+    ? 'ZZZ E2E catalog item 09'
+    : 'Transcodificar con FFmpeg (parte 2)';
+  const uploadCountBeforeQuotaCheck = streamingUploads;
+
+  try {
+    await test.step('ordenar y paginar catálogo', async () => {
+      await page.getByRole('link', { name: 'Tecflix' }).click();
+      await expect(page.getByRole('heading', { name: 'Videos' })).toBeVisible();
+      await page.getByLabel('Ordenar por').selectOption('title-desc');
+      await expect(page).toHaveURL(/sort=title-desc/);
+      const videoList = page.getByRole('list', { name: 'Lista de videos' });
+      await expect(videoList.getByRole('link', { name: firstCatalogTitle, exact: true }))
+        .toBeVisible();
+      await page.getByRole('link', { name: 'Siguiente' }).click();
+      await expect(page.getByRole('navigation', { name: 'Páginas de videos' }))
+        .toContainText('Página 2 de');
+      await expect(page).toHaveURL(/page=2/);
+    });
+
+    await test.step('editar metadata y cambiar visibilidad', async () => {
+      await page.getByLabel('Ordenar por').selectOption('uploadedAt-desc');
+      await page.getByRole('link', { name: VIDEO_TITLE, exact: true }).click();
+      await expect(page.getByRole('heading', { name: VIDEO_TITLE })).toBeVisible();
+      await page.getByRole('button', { name: 'Editar datos' }).click();
+      await page.getByLabel('Título').fill(UPDATED_VIDEO_TITLE);
+      await page.getByLabel('Descripción').fill('Metadata editada en Playwright');
+      await page.getByRole('button', { name: 'Guardar cambios' }).click();
+      await expect(page.getByRole('heading', { name: UPDATED_VIDEO_TITLE })).toBeVisible();
+
+      await page.getByRole('button', { name: 'Hacer público' }).click();
+      await expect(page.getByRole('button', { name: 'Hacer privado' })).toBeVisible();
+      await page.getByRole('button', { name: 'Hacer privado' }).click();
+      await expect(page.getByRole('button', { name: 'Hacer público' })).toBeVisible();
+    });
+
+    await test.step('eliminar video', async () => {
+      await page.getByRole('button', { name: 'Eliminar video' }).click();
+      await expect(page.getByText(`¿Eliminar «${UPDATED_VIDEO_TITLE}»?`)).toBeVisible();
+      await page.getByRole('button', { name: 'Sí, eliminar' }).click();
+      await expect(page.getByRole('heading', { name: 'Videos' })).toBeVisible();
+      await expect(page.getByRole('link', { name: UPDATED_VIDEO_TITLE, exact: true }))
+        .toHaveCount(0);
+    });
+
+    await test.step('cuota agotada bloquea otra subida', async () => {
+      quotaIsFull = true;
+      await page.getByRole('link', { name: 'Subir video' }).click();
+      await expect(page.getByRole('alert')).toHaveText('Llegaste al límite de tu espacio');
+      await page.getByLabel('Archivo de video').setInputFiles(videoUpload());
+      await expect(page.getByRole('button', { name: 'Subir video' })).toBeDisabled();
+      expect(streamingUploads).toBe(uploadCountBeforeQuotaCheck);
+    });
+  } finally {
+    for (const videoId of catalogIds) {
+      await metadataRequest(page, token, 'DELETE', videoId);
+    }
+  }
 });
