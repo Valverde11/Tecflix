@@ -31,6 +31,12 @@ function newSecret(): string {
   return randomBytes(SECRET_BYTES).toString('hex');
 }
 
+// La prueba de cuota llena la cuota como lo haría streaming, con X-Service-Token. Por eso el
+// secreto se comparte: si viene del entorno (el CI lo da) se usa ese; si no, se crea uno y se
+// deja en process.env, que heredan los procesos de Playwright que corren las pruebas.
+const SERVICE_SECRET = process.env.SERVICE_SECRET ?? newSecret();
+process.env.SERVICE_SECRET = SERVICE_SECRET;
+
 const webServer = {
   command: `npm run dev -- --port ${String(WEB_PORT)} --strictPort`,
   url: WEB_URL,
@@ -59,7 +65,7 @@ const usersServer =
             // Carpeta nueva en cada corrida: la prueba no ensucia ni depende de datos anteriores.
             DATA_DIR: mkdtempSync(join(tmpdir(), 'tecflix-e2e-')),
             AUTH_SECRET: newSecret(),
-            SERVICE_SECRET: newSecret(),
+            SERVICE_SECRET,
             CORS_ORIGIN: WEB_URL,
           },
         },
@@ -70,6 +76,9 @@ export default defineConfig({
   timeout: TEST_TIMEOUT_MS,
   forbidOnly: IS_CI,
   retries: IS_CI ? 1 : 0,
+  // Con las APIs reales todas las pruebas comparten el mismo catálogo de metadata: en paralelo,
+  // los videos que prepara una (catálogo, privacidad) cambiarían lo que ve la lista de otra.
+  workers: 1,
   reporter: IS_CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: WEB_URL,
