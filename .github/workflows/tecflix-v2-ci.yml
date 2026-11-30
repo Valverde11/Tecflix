@@ -85,6 +85,18 @@ jobs:
           bash scripts/tecflix_v2_package_ci.sh build/release/users/user-service \
             build/release/metadata/metadata-service build/release/streaming/tecflix-api \
             build/release/loadtest/tecflix-loadtest
+      - name: Verify extracted macOS release
+        shell: bash
+        run: |
+          pkgdir=$(mktemp -d)
+          tar -xzf dist/tecflix-v2-darwin-arm64.tar.gz -C "$pkgdir"
+          pkg="$pkgdir/tecflix-v2-darwin-arm64"
+          (cd "$pkg" && shasum -a 256 -c SHA256SUMS)
+          for file in "$pkg"/{user-service,metadata-service,tecflix-api,tecflix-loadtest} "$pkg"/lib/*; do
+            codesign --verify --strict "$file"
+          done
+          (cd "$RUNNER_TEMP" && "$pkg/tecflix-loadtest" --help)
+          python3 scripts/tecflix_v2_repository_fixture.py postgres python3 scripts/tecflix_v2_binary_smoke.py "$pkg"
       - name: Upload downloadable macOS executables
         uses: actions/upload-artifact@v7
         with:
@@ -198,6 +210,16 @@ jobs:
         run: bash scripts/tecflix_v2_linux_drivers.sh "$RUNNER_TEMP/tecflix-drivers"
       - name: Build Release, verify archive and smoke-test the executables
         run: bash scripts/tecflix_v2_linux_release.sh "$RUNNER_TEMP/tecflix-drivers"
+      - name: Verify archive on clean Ubuntu runtime
+        run: |
+          docker run --rm -v "$PWD/dist:/archives:ro" -v "$PWD/scripts:/checks:ro" ubuntu:24.04 bash -ec '
+            apt-get update -qq
+            apt-get install -y --no-install-recommends binutils libpq5 libsasl2-2 libsnappy1v5 libzstd1 libssl3t64 zlib1g libstdc++6
+            cd /tmp
+            name=tecflix-v2-linux-$(uname -m)
+            tar -xzf "/archives/$name.tar.gz"
+            bash /checks/tecflix_v2_linux_verify.sh "/tmp/$name"
+          '
       - uses: actions/upload-artifact@v7
         with:
           name: tecflix-v2-linux-${{ matrix.arch }}
