@@ -16,7 +16,10 @@
 #include "opentelemetry/exporters/otlp/otlp_http_exporter_options.h"
 #include "opentelemetry/exporters/otlp/otlp_http_metric_exporter_factory.h"
 #include "opentelemetry/exporters/otlp/otlp_http_metric_exporter_options.h"
+#include "opentelemetry/metrics/async_instruments.h"
+#include "opentelemetry/metrics/observer_result.h"
 #include "opentelemetry/metrics/sync_instruments.h"
+#include "opentelemetry/nostd/variant.h"
 #include "opentelemetry/nostd/shared_ptr.h"
 #include "opentelemetry/nostd/string_view.h"
 #include "opentelemetry/sdk/metrics/aggregation/aggregation_config.h"
@@ -84,6 +87,56 @@ namespace tecflix::telemetry {
                 nostd::shared_ptr<metrics_api::Histogram<double>> request_duration_;
             };
         
+        // CPU y memoria del proceso como instrumentos "observables": el SDK llama a los
+        // callbacks en cada exportación (cada segundo) y publica lo que lean en ese momento.
+        // En Prometheus quedan como process_cpu_time_seconds_total y
+        // process_memory_usage_bytes, con service_name y service_instance_id.
+        class OtelProcessMetrics {
+            public:
+                // reader debe vivir más que este objeto y que el MeterProvider.
+                OtelProcessMetrics(const std::shared_ptr<metrics_sdk::MeterProvider>& provider,
+                                   ProcessStatsReader* reader)
+                    : reader_(reader) {
+                    auto meter = provider->GetMeter(kMeterName, kMeterVersion);
+                    cpu_ = meter->CreateDoubleObservableCounter(
+                        "process.cpu.time", "CPU time used by the process", "s");
+                    memory_ = meter->CreateInt64ObservableGauge(
+                        "process.memory.usage", "Resident memory of the process", "By");
+                    cpu_->AddCallback(&ObserveCpu, reader_);
+                    memory_->AddCallback(&ObserveMemory, reader_);
+                }
+
+                ~OtelProcessMetrics() {
+                    cpu_->RemoveCallback(&ObserveCpu, reader_);
+                    memory_->RemoveCallback(&ObserveMemory, reader_);
+                }
+
+                OtelProcessMetrics(const OtelProcessMetrics&) = delete;
+                OtelProcessMetrics& operator=(const OtelProcessMetrics&) = delete;
+
+            private:
+                // Un valor negativo es "no disponible": en esa lectura no se publica nada.
+                static void ObserveCpu(metrics_api::ObserverResult result, void* reader) {
+                    const ProcessStats stats = (*static_cast<ProcessStatsReader*>(reader))();
+                    if (stats.cpu_seconds >= 0.0) {
+                        nostd::get<nostd::shared_ptr<metrics_api::ObserverResultT<double>>>(result)
+                            ->Observe(stats.cpu_seconds);
+                    }
+                }
+
+                static void ObserveMemory(metrics_api::ObserverResult result, void* reader) {
+                    const ProcessStats stats = (*static_cast<ProcessStatsReader*>(reader))();
+                    if (stats.resident_bytes >= 0) {
+                        nostd::get<nostd::shared_ptr<metrics_api::ObserverResultT<std::int64_t>>>(result)
+                            ->Observe(stats.resident_bytes);
+                    }
+                }
+
+                ProcessStatsReader* reader_;
+                nostd::shared_ptr<metrics_api::ObservableInstrument> cpu_;
+                nostd::shared_ptr<metrics_api::ObservableInstrument> memory_;
+        };
+
         // Métricas y trazas llevan la misma identidad, para poder cruzarlas en Grafana.
         opentelemetry::sdk::resource::Resource MakeResource(const Config& config) {
             return opentelemetry::sdk::resource::Resource::Create({
@@ -238,18 +291,26 @@ namespace tecflix::telemetry {
         }
     }   // namespace
 
-    // El contenido oculto. Los providers se crean primero y se destruyen últimos.
+    // El contenido oculto. Los miembros se destruyen en orden inverso: process_stats va
+    // primero porque los callbacks de CPU/memoria lo usan hasta que el MeterProvider se
+    // apaga; los providers van antes que los objetos que los usan.
     struct Telemetry::Impl {
-        explicit Impl(const Config& config)
-            : meter_provider(StartMetrics(config)), tracer_provider(StartTraces(config)),
-              http(meter_provider), traces(tracer_provider) {}
+        Impl(const Config& config, ProcessStatsReader reader)
+            : process_stats(std::move(reader)),
+              meter_provider(StartMetrics(config)), tracer_provider(StartTraces(config)),
+              http(meter_provider), traces(tracer_provider),
+              process(meter_provider, &process_stats) {}
+        ProcessStatsReader process_stats;
         std::shared_ptr<metrics_sdk::MeterProvider> meter_provider;
         std::shared_ptr<trace_sdk::TracerProvider> tracer_provider;
         OtelHttpMetrics http;
         OtelHttpTracer traces;
+        OtelProcessMetrics process;
     };
 
-    Telemetry::Telemetry(const Config& config) : impl_(std::make_unique<Impl>(config)) {}
+    Telemetry::Telemetry(const Config& config) : Telemetry(config, &ReadProcessStats) {}
+    Telemetry::Telemetry(const Config& config, ProcessStatsReader process_stats)
+        : impl_(std::make_unique<Impl>(config, std::move(process_stats))) {}
     Telemetry::~Telemetry() = default;  // aquí `Impl` ya está completo, por eso va en el .cpp
     HttpMetrics& Telemetry::Http() { return impl_->http; }
     HttpTracer& Telemetry::Traces() { return impl_->traces; }

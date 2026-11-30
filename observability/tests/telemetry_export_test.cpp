@@ -180,3 +180,69 @@ TEST(TelemetryTraces, ZeroRatioDropsNewTracesButKeepsThoseAlreadySampled) {
     fresh.end(200);
     continued.end(200);
 }
+
+namespace {
+// Collector falso que acumula todo lo que recibe en /v1/metrics.
+struct FakeMetricsCollector {
+    httplib::Server server;
+    std::mutex mutex;
+    std::string body;
+    std::thread thread;
+    int port = 0;
+
+    FakeMetricsCollector() {
+        server.Post("/v1/metrics", [this](const httplib::Request& req, httplib::Response& res) {
+            std::lock_guard<std::mutex> lock(mutex);
+            body += req.body;
+            res.set_content("{}", "application/json");
+        });
+        port = server.bind_to_any_port("127.0.0.1");
+        thread = std::thread([this] { server.listen_after_bind(); });
+        server.wait_until_ready();
+    }
+    ~FakeMetricsCollector() {
+        server.stop();
+        thread.join();
+    }
+    std::string Endpoint() const { return "http://127.0.0.1:" + std::to_string(port); }
+    std::string Body() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return body;
+    }
+};
+}  // namespace
+
+TEST(TelemetryProcess, ExportsCpuAndMemoryFromTheReader) {
+    ScopedEnv protocol("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", "http/json");
+    FakeMetricsCollector collector;
+    ASSERT_GT(collector.port, 0);
+    {
+        Telemetry telemetry(Config{"api-test", "maquina-test", collector.Endpoint()},
+                            [] { return ProcessStats{12.5, 4096}; });
+        EXPECT_TRUE(telemetry.ForceFlush());
+    }
+    const std::string body = collector.Body();
+    EXPECT_NE(body.find("process.cpu.time"), std::string::npos) << body;
+    EXPECT_NE(body.find("process.memory.usage"), std::string::npos) << body;
+    EXPECT_NE(body.find("12.5"), std::string::npos) << body;
+    EXPECT_NE(body.find("4096"), std::string::npos) << body;
+}
+
+TEST(TelemetryProcess, UnavailableValuesAreNotPublished) {
+    ScopedEnv protocol("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", "http/json");
+    FakeMetricsCollector collector;
+    ASSERT_GT(collector.port, 0);
+    int reads = 0;
+    {
+        Telemetry telemetry(Config{"api-test", "maquina-test", collector.Endpoint()},
+                            [&reads] {
+                                ++reads;
+                                return ProcessStats{-1.0, -1};
+                            });
+        EXPECT_TRUE(telemetry.ForceFlush());
+    }
+    EXPECT_GT(reads, 0);   // los callbacks se ejecutaron
+    const std::string body = collector.Body();
+    EXPECT_EQ(body.find("\"asDouble\":-1"), std::string::npos) << body;
+    EXPECT_EQ(body.find("\"asInt\":\"-1\""), std::string::npos) << body;
+}

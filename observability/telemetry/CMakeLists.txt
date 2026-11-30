@@ -11,12 +11,12 @@ if(TECFLIX_ENABLE_TELEMETRY)
   FetchContent_MakeAvailable(opentelemetry_cpp)
   set(BUILD_TESTING "${_prev}" CACHE BOOL "" FORCE)
 
-  add_library(tecflix_telemetry STATIC src/config.cpp src/telemetry.cpp)
+  add_library(tecflix_telemetry STATIC src/config.cpp src/process_stats.cpp src/telemetry.cpp)
   target_link_libraries(tecflix_telemetry PUBLIC
     opentelemetry_metrics opentelemetry_resources opentelemetry_exporter_otlp_http_metric
     opentelemetry_trace opentelemetry_exporter_otlp_http)
 else()
-  add_library(tecflix_telemetry STATIC src/config.cpp src/telemetry_noop.cpp)
+  add_library(tecflix_telemetry STATIC src/config.cpp src/process_stats.cpp src/telemetry_noop.cpp)
 endif()
 
 target_include_directories(tecflix_telemetry PUBLIC include)

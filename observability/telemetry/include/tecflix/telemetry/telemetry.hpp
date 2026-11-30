@@ -4,6 +4,7 @@
 #include <string>
 
 #include "tecflix/telemetry/config.hpp"
+#include "tecflix/telemetry/process_stats.hpp"
 
 namespace tecflix::telemetry {
 
@@ -51,11 +52,15 @@ namespace tecflix::telemetry {
     };
 
     // Telemetría de un proceso: crea los exportadores OTLP de métricas y trazas hacia el
-    // Collector y entrega los objetos para anotar cada petición. Crear una sola al arrancar
-    // y mantenerla viva mientras el servidor atiende; al destruirse envía lo pendiente.
+    // Collector y entrega los objetos para anotar cada petición. Además publica sola, en
+    // cada exportación, la CPU (process.cpu.time) y la memoria (process.memory.usage) del
+    // proceso. Crear una sola al arrancar y mantenerla viva mientras el servidor atiende;
+    // al destruirse envía lo pendiente.
     class Telemetry {
         public:
             explicit Telemetry(const Config& config);
+            // Igual, pero con otra fuente de CPU/memoria (las pruebas usan una falsa).
+            Telemetry(const Config& config, ProcessStatsReader process_stats);
             ~Telemetry();
 
             Telemetry(const Telemetry&) = delete;           // una sola "central" por programa

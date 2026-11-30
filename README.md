@@ -81,6 +81,7 @@ Los percentiles de histogramas son estimaciones dependientes de buckets: con sol
 
 ## Material de entrega
 
+- **`Documentacion/GUIA_PRUEBAS_ENTREGA.md`: lista paso a paso de las pruebas V2 en máquinas reales (recorrido integrado, failover y load test single contra dual) y dónde guardar la evidencia.**
 - `Documentacion/SPEC_INTEGRATION.md`: contrato previsto y diferencias identificadas respecto al flujo actual.
 - `Documentacion/SPEC_DASHBOARD.md`: diseño de observabilidad y validación real.
 - `Documentacion/RESUMEN_INTEGRACION_V1.md`: resumen para los cuatro integrantes.

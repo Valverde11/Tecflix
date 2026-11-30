@@ -52,7 +52,7 @@ Tecflix es una aplicación web de streaming formada por una interfaz React/TypeS
 
 ### 3.5. Dashboard y Observabilidad
 - **Instrumentación:** `observability/telemetry/` exporta métricas HTTP y un span de servidor por petición en las tres APIs.
-- **Métricas y salud:** Prometheus/Grafana consultan métricas OTLP y sondas HTTP independientes. `tecflix-loadtest` no recoge CPU/RAM; si se reportan, deben provenir de una fuente y ventana observadas.
+- **Métricas y salud:** Prometheus/Grafana consultan métricas OTLP y sondas HTTP independientes. CPU y memoria de cada API salen de la telemetría (`process.cpu.time`, `process.memory.usage`) y se ven por instancia en el dashboard; `tecflix-loadtest` no las mide, así que se reportan con capturas de la misma ventana.
 - **Trazas:** cada petición abre un span con la ruta normalizada y el código HTTP; si llega un encabezado W3C `traceparent`, el span continúa esa traza. Streaming reenvía su `traceparent` al consultar a metadata, así que la verificación de visibilidad aparece como hija en la misma traza. El Collector las envía a Tempo (`observability/stack/tempo.yaml`) y el dashboard tiene paneles de trazas con error y trazas lentas. `TECFLIX_TRACE_SAMPLE_RATIO` (0-1, por defecto 1) limita las trazas nuevas que se guardan.
 
 ---

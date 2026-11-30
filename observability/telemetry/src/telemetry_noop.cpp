@@ -6,6 +6,7 @@ struct Telemetry::Impl {
     NoOpHttpTracer traces;
 };
 Telemetry::Telemetry(const Config&) : impl_(std::make_unique<Impl>()) {}
+Telemetry::Telemetry(const Config&, ProcessStatsReader) : impl_(std::make_unique<Impl>()) {}
 Telemetry::~Telemetry() = default;
 HttpMetrics& Telemetry::Http() { return impl_->http; }
 HttpTracer& Telemetry::Traces() { return impl_->traces; }

@@ -117,7 +117,7 @@ build/loadtest/tecflix-loadtest \
 
 Ajustar deliberadamente `--profile`, `--max-vus`, `--stage-seconds`, `--cooldown-seconds`, `--max-failure-percent` y `--max-p95-ms` a la capacidad segura del entorno. Las corridas `smoke` son solo locales/privadas; el parser rechaza hosts externos incluso si están en la allowlist. Para `fixed` y `capacity`, los destinos externos requieren `LOADTEST_ALLOWED_HOSTS` con el hostname exacto y autorización previa.
 
-Cada ejecución crea un subdirectorio `run-<UTC timestamp>` con JSON/CSV de solicitudes, errores, rechazos, throughput total y exitoso, p50/p95/p99 y cambios. CPU/RAM se deben guardar como series externas asociadas a la ventana; el runner no las recoge.
+Cada ejecución crea un subdirectorio `run-<UTC timestamp>` con JSON/CSV de solicitudes, errores, rechazos, throughput total y exitoso, p50/p95/p99 y cambios. El runner no mide CPU ni RAM: esas series salen de los paneles "CPU por instancia" y "Memoria por instancia" del dashboard (métricas `process.cpu.time` y `process.memory.usage` que publica cada API con telemetría real). Guarda capturas de la misma ventana de tiempo.
 
 La suite CTest incluye `TecflixLoadtestConfig`, `TecflixLoadtestMetrics`, `TecflixLoadtestRunner`, `TecflixLoadtestComparison`, `TecflixLoadtestReport` y `TecflixLoadtestCli`: cubre configuración/URLs/perfiles, histogramas y fallos, escenarios HTTP simulados, comparación, reportes JSON/CSV y argumentos. Se añadieron casos para límites IPv4/IPv6 y errores exactos de configuración/CLI; validaciones y cortes temporales del recorrido HTTP; estados y playlists inválidas; reportes vacíos y baseline cero; percentiles, umbrales y cooldowns. El workflow raíz tiene un job dedicado que instala `nlohmann-json`, compila loadtest y ejecuta solo esos tests CTest en macOS con cobertura LLVM. `TECFLIX_COVERAGE=ON` requiere Clang e instrumenta el core y sus consumidores con `-fprofile-instr-generate` y `-fcoverage-mapping`; el job combina `.profraw`, exporta JSON con `llvm-cov`, aplica mínimo 90% con `observability/scripts/check_coverage.py` y sube `coverage.json` como artefacto por 7 días. CI no levanta servicios ni ejecuta carga real. La primera ejecución remota del job aún no está validada.
 
@@ -291,7 +291,7 @@ Para los comandos `read-only`, exporta el ID real de un video `ready`, de 32 car
 export LOADTEST_VIDEO_ID='ID_REAL_DE_32_CARACTERES_HEXADECIMALES'
 ```
 
-El texto `ID_REAL_DE_32_CARACTERES_HEXADECIMALES` es un marcador y no es un ID válido: reemplázalo antes de ejecutar. No se imprime ni se registra la contraseña. Mantén JSON, CSV, capturas y notas locales bajo `performance/results/`, ruta excluida de Git.
+El texto `ID_REAL_DE_32_CARACTERES_HEXADECIMALES` es un marcador y no es un ID válido: reemplázalo antes de ejecutar. No se imprime ni se registra la contraseña. Mantén JSON, CSV, capturas y notas bajo `performance/results/`. Esa carpeta se versiona: es la evidencia que pide el PDF (nunca guardes ahí credenciales ni tokens).
 
 Registra el entorno una vez por campaña, antes de correr perfiles. La salida no incluye variables de credenciales:
 
