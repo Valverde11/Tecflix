@@ -319,3 +319,28 @@ Las pocas líneas que siguen sin cubrir son defensivas y no se pueden alcanzar d
 - **Archivos aparte**: `tsconfig.e2e.json` agrega los tipos del DOM, porque `page.evaluate` ejecuta código en el navegador. Vitest excluye `e2e/**` para no intentar correr esas pruebas en jsdom. Los resultados (`test-results/`, `playwright-report/`) no se versionan.
 
 Verificado: el flujo pasa en 43 s con `user-service.exe` (Debug) arrancado por Playwright.
+
+### V2 · Pruebas funcionales (rama `Pruebas_Funcionales`)
+
+El enunciado de V2 pide pruebas funcionales con Playwright integradas al pipeline. Son **8 pruebas en 5 archivos**, una por requisito de la web. Entran solas al CI: el job `functional` de `tecflix-v2-ci.yml` (macOS) corre `npm run e2e` con las cuatro APIs reales, y ese comando toma todo `e2e/*.spec.ts`. `main-flow.spec.ts` se renombró a `recorrido-completo.spec.ts` y se dividió. Los nombres de archivo y los títulos van en español; las funciones y variables, en inglés, como pide `SPEC.md`.
+
+| # | Archivo | Prueba | Requisito |
+|---|---|---|---|
+| 1 | `recorrido-completo` | registro → login → subir → reproducir → editar → visibilidad → eliminar | Todo el flujo de la web |
+| 2 | `autenticacion` | usuario repetido: error junto al campo | Registro con la API de usuarios |
+| 3 | `autenticacion` | contraseña incorrecta: error, sin sesión guardada | Autenticación |
+| 4 | `autenticacion` | sin sesión, `/videos`, `/upload` y `/videos/:id` llevan al login; al entrar vuelve a la pedida | Autenticación |
+| 5 | `privacidad` | un privado no aparece en la lista de otro ni se abre por enlace | "propios + cualquier otro público" |
+| 6 | `privacidad` | un público lo ve y lo reproduce otro, sin botones de dueño | Acceso público/privado |
+| 7 | `catalogo` | orden por título, autor y fecha y página 2 | Orden y paginación en la API de metadata |
+| 8 | `cuota` | con la cuota llena hay aviso, botón deshabilitado y ninguna petición a streaming | "una vez alcanzada, no se permite subir" |
+
+Decisiones y por qué:
+
+- **`e2e/utilidades.ts`**: registrar, entrar, subir y esperar la reproducción están una sola vez. Copiarlas en cada archivo sería código duplicado (mala práctica). Se importan con la extensión `.ts` porque `tsconfig.e2e.json` usa `module: nodenext`, que la exige.
+- **Cuota llena de verdad**: la versión anterior simulaba la respuesta de cuota con `page.route` y fallaba con MSW. MSW funciona como service worker: él hace la petición y Playwright no la intercepta. Ahora la prueba reserva todo el espacio libre en la API de usuarios con `X-Service-Token`, igual que streaming al aceptar un video, y con `operationId` para que un reintento no cuente doble. `playwright.config.ts` comparte `SERVICE_SECRET` con las pruebas mediante `process.env`, que heredan los procesos de Playwright. En el CI ese secreto ya lo da el laboratorio funcional.
+- **Catálogo sin adivinar datos**: la prueba toma la respuesta que devolvió la API de metadata y revisa tres cosas: que la web pidió el orden y la página (`sort`, `order`, `page`, `page_size`), que la respuesta viene ordenada y que la lista la muestra igual. Así funciona con el catálogo simulado y con el real, y demuestra que la web no ordena. Las cadenas se comparan sin distinguir mayúsculas ni tildes, porque MongoDB usa collation en español y puede desempatar distinto. Con las APIs reales crea 11 videos (más de una página de 10) y los borra al final.
+- **Privacidad solo con APIs reales**: hacen falta dos usuarios en dos contextos de navegador. Con MSW cada navegador tiene su propio catálogo en memoria y no lo comparten, así que esas dos pruebas se omiten con `test.skip`, indicando el motivo. El video público se sube ya público: streaming guarda la visibilidad unos segundos en caché (optimización O4), y si el dueño lo abriera como privado el otro usuario recibiría 403 mientras dura ese caché.
+- **`workers: 1`**: con las APIs reales todas las pruebas comparten el catálogo de metadata. En paralelo, los videos que prepara una prueba cambiarían lo que ve otra.
+
+Verificado en Windows con MSW y `user-service.exe`: 6 pasan y 2 se omiten (privacidad) en 1,1 min. Con las APIs reales las valida el CI de macOS.

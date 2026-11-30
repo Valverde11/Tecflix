@@ -44,7 +44,17 @@ npm run e2e            # flujo de Playwright en Chromium (ver abajo)
 
 ## Prueba de punta a punta (Playwright)
 
-`e2e/main-flow.spec.ts` recorre registro → login → subir → reproducir en Chromium real. La primera vez hay que descargar el navegador con `npx playwright install chromium`.
+Ocho pruebas funcionales en Chromium real, una por requisito del enunciado. La primera vez hay que descargar el navegador con `npx playwright install chromium`.
+
+| Archivo                          | Pruebas                                                                                                          |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `e2e/recorrido-completo.spec.ts` | Registro → login → subir → reproducir → editar → visibilidad → eliminar                                          |
+| `e2e/autenticacion.spec.ts`      | Usuario repetido; contraseña incorrecta; páginas privadas sin sesión                                             |
+| `e2e/catalogo.spec.ts`           | Orden por título, autor y fecha y paginación, hechos por la API de metadata                                      |
+| `e2e/cuota.spec.ts`              | Con la cuota llena no se permite subir                                                                           |
+| `e2e/privacidad.spec.ts`         | Un privado solo lo ve su dueño; uno público lo ve otro sin poder editarlo (solo con `E2E_MOCK_VIDEO_APIS=false`) |
+
+Las funciones comunes están en `e2e/utilidades.ts`. Las pruebas corren de a una (`workers: 1`) porque con las APIs reales comparten el catálogo.
 
 Playwright arranca la web con `vite dev`. La API de usuarios siempre es la real: si ya corre en `E2E_USERS_API_URL`, la reutiliza; si se da `E2E_USERS_SERVICE_COMMAND`, la arranca él mismo con una carpeta de datos temporal y secretos nuevos, sin tocar los datos de desarrollo. En Windows:
 
@@ -85,7 +95,6 @@ src/
 ```
 
 La sesión se guarda en `sessionStorage`, así que se cierra al cerrar la pestaña. Un 401 en una petición con token cierra la sesión y lleva al login.
-
 
 ## Recuperación ante fallos parciales (V1)
 
