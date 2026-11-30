@@ -70,6 +70,9 @@ export default defineConfig({
   timeout: TEST_TIMEOUT_MS,
   forbidOnly: IS_CI,
   retries: IS_CI ? 1 : 0,
+  // Con las APIs reales todas las pruebas comparten el mismo catálogo de metadata: en paralelo,
+  // los videos que prepara una (catálogo, privacidad) cambiarían lo que ve la lista de otra.
+  workers: 1,
   reporter: IS_CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: WEB_URL,
