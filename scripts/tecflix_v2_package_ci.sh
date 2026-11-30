@@ -2,17 +2,26 @@
 # Paquete de ejecutables nativos de Tecflix V2: no reconfigura ni compila nada.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+names=(user-service metadata-service tecflix-api)
 if [[ $# -eq 0 ]]; then
   binaries=(build/v2/users/user-service build/v2/metadata/metadata-service build/v2/streaming/tecflix-api)
 elif [[ $# -eq 3 ]]; then
   binaries=("$1" "$2" "$3")
+elif [[ $# -eq 4 ]]; then
+  binaries=("$1" "$2" "$3" "$4")
+  names+=(tecflix-loadtest)
 else
-  echo 'Uso: bash scripts/tecflix_v2_package_ci.sh [USERS_BIN METADATA_BIN STREAMING_BIN]' >&2
+  echo 'Uso: bash scripts/tecflix_v2_package_ci.sh [USERS_BIN METADATA_BIN STREAMING_BIN [LOADTEST_BIN]]' >&2
   exit 2
 fi
 for binary in "${binaries[@]}"; do
   if [[ ! -f "$binary" || ! -x "$binary" ]]; then
     echo "ERROR: ejecutable faltante o sin permiso de ejecución: $binary" >&2
+    exit 1
+  fi
+  # Un binario con cobertura (LLVM o gcov) es más lento y escribe perfiles al ejecutarse.
+  if nm "$binary" 2>/dev/null | grep -Eq '__llvm_profile_runtime|__gcov_'; then
+    echo "ERROR: $binary está instrumentado para cobertura; empaquete un build de release" >&2
     exit 1
   fi
 done
@@ -23,9 +32,9 @@ mkdir -p dist
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$archive"
-cp -p "${binaries[0]}" "$stage/$archive/user-service"
-cp -p "${binaries[1]}" "$stage/$archive/metadata-service"
-cp -p "${binaries[2]}" "$stage/$archive/tecflix-api"
+for index in "${!names[@]}"; do
+  cp -p "${binaries[$index]}" "$stage/$archive/${names[$index]}"
+done
 {
   echo "Sistema operativo: $os_name"
   echo "Arquitectura: $arch"
@@ -35,7 +44,7 @@ cp -p "${binaries[2]}" "$stage/$archive/tecflix-api"
   echo 'No copie ejecutables macOS a Ubuntu ni viceversa.'
   echo 'No se incluyen .env, tokens, secretos, bases de datos ni videos.'
 } > "$stage/$archive/LEEME.txt"
-for bin in user-service metadata-service tecflix-api; do
+for bin in "${names[@]}"; do
   if command -v otool >/dev/null 2>&1; then
     otool -L "$stage/$archive/$bin" > "$stage/$archive/$bin.dependencias.txt"
   elif command -v ldd >/dev/null 2>&1; then
@@ -45,9 +54,9 @@ done
 (
   cd "$stage/$archive"
   if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 user-service metadata-service tecflix-api > SHA256SUMS
+    shasum -a 256 "${names[@]}" > SHA256SUMS
   else
-    sha256sum user-service metadata-service tecflix-api > SHA256SUMS
+    sha256sum "${names[@]}" > SHA256SUMS
   fi
 )
 tar -czf "dist/$archive.tar.gz" -C "$stage" "$archive"

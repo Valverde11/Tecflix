@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Invocar en el runner Linux ARM64 después de instalar libpq-dev y libmongoc-dev.
+# Invocar en un runner Linux (aarch64 o x86_64) después de instalar libpq-dev y libmongoc-dev.
 set -euo pipefail
 prefix=${1:?Directorio privado de instalación}
 work=$(mktemp -d)

@@ -225,6 +225,32 @@ void TestReadOnlyJourneyExercisesFunctionalRoutes() {
     }
 }
 
+// Puerto local sin nadie escuchando: conectarse ahí falla de inmediato.
+int ClosedPort() {
+    httplib::Server probe;
+    return probe.bind_to_any_port("127.0.0.1");  // nunca llama a listen()
+}
+
+void TestLoginWithoutResponseIsRecordedAsFailure() {
+    // Petición sin respuesta (código 0). Antes este caso solo se probaba si, por azar, una
+    // petición quedaba cortada al apagarse el servidor de prueba, y la cobertura de ramas
+    // del CI subía o bajaba según el momento exacto del apagado.
+    FakeTecflix services;
+    auto config = services.ReadOnlyConfig();
+    config.scenario = tecflix::loadtest::Scenario::login;
+    config.users = tecflix::loadtest::ParseTarget(
+        "http://127.0.0.1:" + std::to_string(ClosedPort()));
+    const auto result =
+        tecflix::loadtest::WorkloadRunner().Run(config, {1, std::chrono::seconds(1)});
+
+    const auto login = result.routes.find("POST /api/auth/login");
+    Check(login != result.routes.end() && login->second.requests > 0 &&
+              login->second.failures == login->second.requests,
+          "cuenta como fallo cada login sin respuesta");
+    Check(login != result.routes.end() && login->second.status_codes.count(0) == 1,
+          "anota el login sin respuesta con código 0");
+}
+
 void TestLoginScenarioMeasuresAuthenticationRequests() {
     FakeTecflix services;
     auto config = services.ReadOnlyConfig();
@@ -479,6 +505,7 @@ void TestCapacityComparisonStopsAtFirstPairedFailure() {
 int main() {
     TestReadOnlyJourneyExercisesFunctionalRoutes();
     TestLoginScenarioMeasuresAuthenticationRequests();
+    TestLoginWithoutResponseIsRecordedAsFailure();
     TestJourneyRejectsInvalidVideoIdBeforeNetworkCalls();
     TestRunnerRejectsInvalidConfigurationBeforeNetworkCalls();
     TestReadOnlyJourneyRejectsFailedPreparationLogin();

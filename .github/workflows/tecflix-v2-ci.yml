@@ -2,9 +2,9 @@ name: Tecflix V2 CI
 
 on:
   push:
-    branches: [V2_Single_Point_Failure]
+    branches: [V2test, V2_Single_Point_Failure]
   pull_request:
-    branches: [V2_Single_Point_Failure, main]
+    branches: [V2test, V2_Single_Point_Failure, main]
   workflow_dispatch:
 
 permissions:
@@ -34,7 +34,7 @@ jobs:
           brew trust --formula mongodb/brew/mongodb-database-tools
           brew tap mongodb/brew
           brew trust mongodb/brew
-          brew install mongodb-community@8.0 mongosh mongo-cxx-driver postgresql@17 libpqxx ffmpeg
+          brew install mongodb-community@8.0 mongosh mongo-cxx-driver postgresql@17 libpqxx ffmpeg nlohmann-json
           echo "$(brew --prefix mongodb-community@8.0)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix postgresql@17)/bin" >> "$GITHUB_PATH"
       - name: Build with database support
@@ -55,26 +55,42 @@ jobs:
           done
           bash scripts/tecflix_v2_cpp_coverage.sh build/v2/users build/v2/metadata build/v2/streaming
           python3 -m unittest discover -s tests -p 'test_tecflix_v2_tools.py'
-      # Los ejecutables se publican separadamente de la validacion de pruebas.
-      # Un artefacto disponible NO implica que el workflow haya terminado verde.
-      - name: Package macOS executables
-        if: always()
+      # Los binarios de arriba llevan instrumentación de cobertura: sirven para medir,
+      # no para distribuir. El paquete descargable sale de un build Release aparte.
+      - name: Build macOS release (sin cobertura)
         shell: bash
         run: |
-          if [[ -x build/v2/users/user-service &&
-                -x build/v2/metadata/metadata-service &&
-                -x build/v2/streaming/tecflix-api ]]; then
-            bash scripts/tecflix_v2_package_ci.sh
-          else
-            echo "::notice::Algun binario no existe; se omite el paquete"
-          fi
+          deps=build/v2/users/_deps
+          reuse=(-DFETCHCONTENT_SOURCE_DIR_MBEDTLS="$PWD/$deps/mbedtls-src"
+                 -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON="$PWD/$deps/nlohmann_json-src"
+                 -DFETCHCONTENT_SOURCE_DIR_HTTPLIB="$PWD/$deps/httplib-src")
+          cmake -S Servicios/Servicio_Usuarios -B build/release/users -DCMAKE_BUILD_TYPE=Release \
+            -DUSER_SERVICE_ENABLE_POSTGRES=ON -DUSER_SERVICE_BUILD_TESTS=OFF -DTECFLIX_REAL_TELEMETRY=OFF \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix libpqxx);$(brew --prefix libpq)" "${reuse[@]}" \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+          cmake -S tecflix-metadata/services/metadata-service -B build/release/metadata \
+            -DCMAKE_BUILD_TYPE=Release -DMETADATA_ENABLE_MONGO=ON -DMETADATA_BUILD_TESTS=OFF \
+            -DTECFLIX_REAL_TELEMETRY=OFF -DCMAKE_PREFIX_PATH="$(brew --prefix mongo-cxx-driver)" "${reuse[@]}"
+          cmake -S . -B build/release/streaming -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DTECFLIX_REAL_TELEMETRY=OFF "${reuse[@]}"
+          cmake -S loadtest -B build/release/loadtest -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix nlohmann-json)"
+          cmake --build build/release/users --parallel 4 --target user-service
+          cmake --build build/release/metadata --parallel 4 --target metadata-service
+          cmake --build build/release/streaming --parallel 4 --target tecflix-api
+          cmake --build build/release/loadtest --parallel 4 --target tecflix-loadtest
+      - name: Package macOS executables
+        shell: bash
+        run: |
+          bash scripts/tecflix_v2_package_ci.sh build/release/users/user-service \
+            build/release/metadata/metadata-service build/release/streaming/tecflix-api \
+            build/release/loadtest/tecflix-loadtest
       - name: Upload downloadable macOS executables
-        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: tecflix-v2-macos-instrumented
+          name: tecflix-v2-macos
           path: dist/tecflix-v2-darwin-*.tar.gz
-          if-no-files-found: warn
+          if-no-files-found: error
       - name: Web build and coverage
         working-directory: Aplicacion_Web
         run: |
@@ -82,6 +98,12 @@ jobs:
           npm run build
           npm run coverage
           npx playwright install chromium
+      - name: Upload web application build
+        uses: actions/upload-artifact@v7
+        with:
+          name: tecflix-v2-web
+          path: Aplicacion_Web/dist
+          if-no-files-found: error
       - name: Verify MongoDB primary loss and recovery
         run: python3 scripts/tecflix_v2_mongo_replica_lab.py --metadata build/v2/metadata/metadata-service
       - name: Verify users failover, quota and real browser playback
@@ -100,6 +122,18 @@ jobs:
             -f infraestructure/postgres-v2/init/002_quota_transaction.sql
           python3 scripts/tecflix_v2_functional_lab.py --users build/v2/users/user-service \
             --metadata build/v2/metadata/metadata-service --streaming build/v2/streaming/tecflix-api
+      # Si el E2E falla, el reporte HTML, las capturas y la traza de Playwright muestran en
+      # qué paso se quedó (el log de consola solo dice el último error).
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tecflix-v2-playwright-report
+          path: |
+            Aplicacion_Web/playwright-report
+            Aplicacion_Web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Archive C++ coverage
         if: always()
         uses: actions/upload-artifact@v7
@@ -123,8 +157,17 @@ jobs:
       - name: Verify promotion and quota durability
         run: bash scripts/tecflix_v2_postgres_ha_lab.sh
 
-  linux-arm64:
-    runs-on: ubuntu-24.04-arm
+  linux:
+    name: linux-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+          - arch: x86_64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
       CC: clang
@@ -134,22 +177,22 @@ jobs:
       - name: Install native build and runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build patchelf libpq-dev libmongoc-dev postgresql ffmpeg
+          sudo apt-get install -y ninja-build patchelf libpq-dev libmongoc-dev postgresql ffmpeg nlohmann-json3-dev
           pg_config --bindir >> "$GITHUB_PATH"
       - name: Cache pinned C++ drivers
         id: drivers
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/tecflix-drivers
-          key: noble-arm64-clang-${{ hashFiles('scripts/tecflix_v2_arm_drivers.sh') }}
+          key: noble-${{ matrix.arch }}-clang-${{ hashFiles('scripts/tecflix_v2_linux_drivers.sh') }}
       - name: Build C++ drivers
         if: steps.drivers.outputs.cache-hit != 'true'
-        run: bash scripts/tecflix_v2_arm_drivers.sh "$RUNNER_TEMP/tecflix-drivers"
-      - name: Build Release, verify archive and smoke-test all three executables
-        run: bash scripts/tecflix_v2_arm_release.sh "$RUNNER_TEMP/tecflix-drivers"
+        run: bash scripts/tecflix_v2_linux_drivers.sh "$RUNNER_TEMP/tecflix-drivers"
+      - name: Build Release, verify archive and smoke-test the executables
+        run: bash scripts/tecflix_v2_linux_release.sh "$RUNNER_TEMP/tecflix-drivers"
       - uses: actions/upload-artifact@v7
         with:
-          name: tecflix-v2-linux-aarch64
-          path: dist/tecflix-v2-linux-aarch64.tar.gz
+          name: tecflix-v2-linux-${{ matrix.arch }}
+          path: dist/tecflix-v2-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
           retention-days: 7

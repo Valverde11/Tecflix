@@ -105,6 +105,7 @@ test('registro → login → subir → transcodificar → catalogar → editar �
   const username = uniqueUsername();
   let streamingUploads = 0;
   let quotaIsFull = false;
+  let uploadedVideoPath = '';
   page.on('request', (request) => {
     if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/videos') {
       streamingUploads += 1;
@@ -140,6 +141,7 @@ test('registro → login → subir → transcodificar → catalogar → editar �
     await page.getByLabel('Título').fill(VIDEO_TITLE);
     await page.getByRole('button', { name: 'Subir video' }).click();
     await expect(page.getByRole('heading', { name: VIDEO_TITLE })).toBeVisible();
+    uploadedVideoPath = new URL(page.url()).pathname;
   });
 
   await test.step('reproducir', async () => {
@@ -181,8 +183,15 @@ test('registro → login → subir → transcodificar → catalogar → editar �
     });
 
     await test.step('editar metadata y cambiar visibilidad', async () => {
-      await page.getByLabel('Ordenar por').selectOption('uploadedAt-desc');
-      await page.getByRole('link', { name: VIDEO_TITLE, exact: true }).click();
+      if (USES_REAL_VIDEO_APIS) {
+        // Los 10 videos de prueba se crean después de la subida: en "Más recientes" llenan
+        // la primera página y el video subido queda fuera. Se abre directo por su URL.
+        // (Con MSW no se puede recargar: los datos simulados viven en memoria.)
+        await page.goto(uploadedVideoPath);
+      } else {
+        await page.getByLabel('Ordenar por').selectOption('uploadedAt-desc');
+        await page.getByRole('link', { name: VIDEO_TITLE, exact: true }).click();
+      }
       await expect(page.getByRole('heading', { name: VIDEO_TITLE })).toBeVisible();
       await page.getByRole('button', { name: 'Editar datos' }).click();
       await page.getByLabel('Título').fill(UPDATED_VIDEO_TITLE);

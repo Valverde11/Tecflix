@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # Build, relocate and smoke-test exactly the binaries and libraries in the archive.
 set -euo pipefail
-[[ $(uname -sm) == "Linux aarch64" ]]
+arch=$(uname -m)
+case "$(uname -s) $arch" in
+  "Linux aarch64") elf_pattern='ELF 64-bit.*ARM aarch64' ;;
+  "Linux x86_64") elf_pattern='ELF 64-bit.*x86-64' ;;
+  *) echo "Plataforma no soportada: $(uname -sm)" >&2; exit 1 ;;
+esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 prefix=${1:?Directorio de drivers}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-name=tecflix-v2-linux-aarch64
+name=tecflix-v2-linux-$arch
 pkg="$work/$name"
 release_dir=${TECFLIX_RELEASE_DIR:-$root/dist}
 mkdir -p "$pkg/lib" "$release_dir"
@@ -19,7 +24,7 @@ build_api() {
   cmake -S "$src" -B "$work/build-$target" "${common[@]}" "$@"
   cmake --build "$work/build-$target" --parallel 3 --target "$target"
   if grep -Eq -- '-fprofile-instr-generate|-fcoverage-mapping|--coverage' "$work/build-$target/compile_commands.json"; then
-    echo "Build ARM instrumentado" >&2
+    echo "Build de release instrumentado: $target" >&2
     exit 1
   fi
   cp "$work/build-$target/$target" "$pkg/"
@@ -30,6 +35,8 @@ common+=("-DFETCHCONTENT_SOURCE_DIR_MBEDTLS=$work/build-user-service/_deps/mbedt
          "-DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=$work/build-user-service/_deps/nlohmann_json-src")
 build_api tecflix-metadata/services/metadata-service metadata-service "-DFETCHCONTENT_SOURCE_DIR_HTTPLIB=$work/build-user-service/_deps/httplib-src" -DMETADATA_ENABLE_MONGO=ON -DMETADATA_BUILD_TESTS=OFF
 build_api . tecflix-api -DBUILD_TESTING=OFF
+# El cliente de carga solo depende de la libc/libstdc++ del sistema.
+build_api loadtest tecflix-loadtest -DBUILD_TESTING=OFF
 for pattern in pqxx mongocxx bsoncxx; do
   candidate="$prefix/lib/lib$pattern.so"
   soname=$(patchelf --print-soname "$candidate")
@@ -50,14 +57,14 @@ bundle_runtime_library libmongoc-1.0.so.0
 bundle_runtime_library libbson-1.0.so.0
 bundle_runtime_library libutf8proc.so.3
 cp -R "$prefix/licenses" "$pkg/"
-cp Documentacion/README_BINARIOS_LINUX_ARM64.md "$pkg/README.md"
+cp Documentacion/README_BINARIOS_LINUX.md "$pkg/README.md"
 (
   cd "$pkg"
   { uname -sm; cat /etc/os-release; "${CXX:-c++}" --version; cmake --version; dpkg-query -W libpq5 libmongoc-1.0-0* libbson-1.0-0* ffmpeg; } > toolchain.txt
   echo "libpqxx 7.10.2 / mongo-cxx-driver 3.10.2" >> toolchain.txt
   git -C "$root" rev-parse HEAD >> toolchain.txt
-  for binary in user-service metadata-service tecflix-api; do
-    file "$binary" | tee "$binary.file" | grep -E 'ELF 64-bit.*ARM aarch64'
+  for binary in user-service metadata-service tecflix-api tecflix-loadtest; do
+    file "$binary" | tee "$binary.file" | grep -E "$elf_pattern"
     ldd "./$binary" > "$binary.ldd"
     if grep -q 'not found' "$binary.ldd"; then cat "$binary.ldd"; exit 1; fi
   done
@@ -67,4 +74,5 @@ tar -czf "${release_dir}/$name.tar.gz" -C "$work" "$name"
 mkdir "$work/extracted"
 tar -xzf "${release_dir}/$name.tar.gz" -C "$work/extracted"
 (cd "$work/extracted/$name" && sha256sum -c SHA256SUMS)
+"$work/extracted/$name/tecflix-loadtest" --help > /dev/null
 python3 scripts/tecflix_v2_repository_fixture.py postgres python3 scripts/tecflix_v2_binary_smoke.py "$work/extracted/$name"
