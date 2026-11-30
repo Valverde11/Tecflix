@@ -104,3 +104,27 @@ La sesión se guarda en `sessionStorage`, así que se cierra al cerrar la pesta�
 - El estado de transcodificación se consulta a streaming; los datos descriptivos y la visibilidad provienen de metadata.
 
 Los dos puntos que siguen sujetos a acuerdo del equipo son el orden de eliminación entre metadata y streaming y el soporte de `Idempotency-Key` para reintentar una subida cuya respuesta inicial se perdió. No deben considerarse implementados por el hecho de contar con operaciones de cuota idempotentes.
+
+## Ejecutar el ZIP de Actions durante la defensa
+
+Descarga el artefacto **tecflix-v2-web**, extráelo en una carpeta nueva y sirve su contenido con Python 3. El servidor incluido escucha en loopback y permite abrir directamente rutas como `/register` y `/videos`. Las rutas privadas requieren sesión.
+
+```bash
+unzip tecflix-v2-web.zip -d tecflix-web
+cd tecflix-web
+python3 serve.py --port 5173
+```
+
+Abre **http://localhost:5173**. El archivo público `config.json` contiene por defecto `{"profile":"direct"}`. Users, Metadata y Streaming usan el protocolo y nombre de host de la página con puertos 8081, 8082 y 8083. Para usar HAProxy cambia su contenido a `{"profile":"haproxy"}` y recarga la página. Los puertos pasan a 9281, 9282 y 9283.
+
+Para hosts distintos, sustituye el objeto completo por tres URLs públicas, por ejemplo:
+
+```json
+{
+  "VITE_USERS_API_URL": "http://localhost:8081",
+  "VITE_METADATA_API_URL": "http://localhost:9282",
+  "VITE_STREAMING_API_URL": "http://localhost:9283"
+}
+```
+
+El archivo se descarga en cada arranque. Incluye únicamente destinos accesibles desde el navegador. Mantén credenciales y tokens fuera del archivo. Configura CORS en las APIs para el origen exacto de la página. Si la sirves por HTTPS, los endpoints también deben aceptar HTTPS. Para un servidor estático distinto, publica en la raíz del sitio y configura la navegación HTML de React hacia `/index.html`, preservando archivos estáticos y `/config.json`. En desarrollo, `npm run dev` continúa leyendo las variables `VITE_*` de la sección Configuración.

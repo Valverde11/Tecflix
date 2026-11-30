@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
@@ -31,14 +31,23 @@ function newSecret(): string {
   return randomBytes(SECRET_BYTES).toString('hex');
 }
 
-// La prueba de cuota llena la cuota como lo haría streaming, con X-Service-Token. Por eso el
-// secreto se comparte: si viene del entorno (el CI lo da) se usa ese; si no, se crea uno y se
-// deja en process.env, que heredan los procesos de Playwright que corren las pruebas.
-const SERVICE_SECRET = process.env.SERVICE_SECRET ?? newSecret();
-process.env.SERVICE_SECRET = SERVICE_SECRET;
-
+// CI entrega una copia extraída exclusiva para este ensayo con APIs reales.
+const packageDir = process.env.E2E_PACKAGE_DIR;
+if (packageDir) {
+  writeFileSync(
+    join(packageDir, 'config.json'),
+    JSON.stringify({
+      VITE_USERS_API_URL: USERS_API_URL,
+      VITE_METADATA_API_URL: METADATA_API_URL,
+      VITE_STREAMING_API_URL: STREAMING_API_URL,
+    }),
+  );
+}
 const webServer = {
-  command: `npm run dev -- --port ${String(WEB_PORT)} --strictPort`,
+  cwd: packageDir,
+  command: packageDir
+    ? `python3 serve.py --port ${String(WEB_PORT)}`
+    : `npm run dev -- --port ${String(WEB_PORT)} --strictPort`,
   url: WEB_URL,
   reuseExistingServer: !IS_CI,
   timeout: SERVER_START_TIMEOUT_MS,

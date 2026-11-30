@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadApiConfig } from './apiConfig';
+import { loadApiConfig, loadPublicConfig } from './apiConfig';
 
 const validEnv = {
   VITE_USERS_API_URL: 'http://localhost:8081',
@@ -40,4 +40,33 @@ describe('loadApiConfig', () => {
       'no es una URL http(s)',
     );
   });
+});
+
+describe('loadPublicConfig', () => {
+  const location = new URL('http://[::1]:5173/videos');
+  it.each([
+    ['direct', 8080],
+    ['haproxy', 9280],
+  ] as const)('resuelve el perfil %s', (profile, base) => {
+    expect(loadPublicConfig({ profile }, location)).toEqual({
+      usersApiUrl: `http://[::1]:${String(base + 1)}`,
+      metadataApiUrl: `http://[::1]:${String(base + 2)}`,
+      streamingApiUrl: `http://[::1]:${String(base + 3)}`,
+    });
+  });
+  it('acepta orígenes explícitos independientes', () => {
+    expect(loadPublicConfig(validEnv, location)).toEqual(loadApiConfig(validEnv));
+  });
+  it.each([null, [], 'direct', { profile: 'otro' }, { ...validEnv, profile: 'direct' }])(
+    'rechaza una configuración pública ambigua o inválida',
+    (value) => {
+      expect(() => loadPublicConfig(value, location)).toThrow();
+    },
+  );
+  it.each(['http://u:p@host', 'http://host/?q=1', 'http://host/#x'])(
+    'rechaza información privada en una URL',
+    (url) => {
+      expect(() => loadApiConfig({ ...validEnv, VITE_USERS_API_URL: url })).toThrow();
+    },
+  );
 });
