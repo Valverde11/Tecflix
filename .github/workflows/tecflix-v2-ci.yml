@@ -122,6 +122,18 @@ jobs:
             -f infraestructure/postgres-v2/init/002_quota_transaction.sql
           python3 scripts/tecflix_v2_functional_lab.py --users build/v2/users/user-service \
             --metadata build/v2/metadata/metadata-service --streaming build/v2/streaming/tecflix-api
+      # Si el E2E falla, el reporte HTML, las capturas y la traza de Playwright muestran en
+      # qué paso se quedó (el log de consola solo dice el último error).
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tecflix-v2-playwright-report
+          path: |
+            Aplicacion_Web/playwright-report
+            Aplicacion_Web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Archive C++ coverage
         if: always()
         uses: actions/upload-artifact@v7
