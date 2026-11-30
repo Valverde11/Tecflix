@@ -4,12 +4,14 @@ on:
   push:
     paths:
       - 'observability/**'
-      - 'SPEC_DASHBOARD.md'
+      - 'shared/observability/**'
+      - 'Documentacion/SPEC_DASHBOARD.md'
       - '.github/workflows/observability.yml'
   pull_request:
     paths:
       - 'observability/**'
-      - 'SPEC_DASHBOARD.md'
+      - 'shared/observability/**'
+      - 'Documentacion/SPEC_DASHBOARD.md'
       - '.github/workflows/observability.yml'
   workflow_dispatch:
 

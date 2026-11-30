@@ -26,6 +26,13 @@ gtest_discover_tests(telemetry_test)
 add_executable(instrument_test tests/instrument_test.cpp)
 target_link_libraries(instrument_test PRIVATE tecflix_telemetry_httplib GTest::gtest_main)
 gtest_discover_tests(instrument_test)
+# Tracker HTTP compartido por las tres APIs (shared/observability/). Se prueba aquí y no
+# dentro de las pruebas de cada servicio: al ser solo encabezado, compilarlo en el binario
+# de pruebas y en el del servicio genera perfiles LLVM incompatibles en la cobertura V2.
+add_executable(http_metrics_tracker_test ../shared/observability/tests/http_metrics_tracker_test.cpp)
+target_include_directories(http_metrics_tracker_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(http_metrics_tracker_test PRIVATE httplib::httplib GTest::gtest_main)
+gtest_discover_tests(http_metrics_tracker_test)
   if (TECFLIX_ENABLE_TELEMETRY)
 
     add_executable(telemetry_export_test tests/telemetry_export_test.cpp)

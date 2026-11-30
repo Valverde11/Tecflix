@@ -6,7 +6,6 @@ add_executable(metadata_service_tests
     time_util_test.cpp
     video_json_test.cpp
     video_validation_test.cpp
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../../../shared/observability/tests/http_metrics_tracker_test.cpp"
 )
 target_link_libraries(metadata_service_tests PRIVATE
     metadata_core GTest::gtest_main metadata_warnings
