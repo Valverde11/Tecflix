@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -188,10 +189,16 @@ int main() {
         std::atomic<bool> mismatched_owner{false};
         std::atomic<int> bad_metadata{0};
         std::atomic<int> metadata_calls{0};
+        std::mutex traceparent_mutex;
+        std::string metadata_traceparent;  // last "traceparent" header seen by metadata
         httplib::Server metadata_server;
         metadata_server.Get(R"(/api/metadata/videos/([a-f0-9]{32}))",
             [&](const httplib::Request& req, httplib::Response& res) {
                 ++metadata_calls;
+                {
+                    std::lock_guard<std::mutex> lock(traceparent_mutex);
+                    metadata_traceparent = req.get_header_value("traceparent");
+                }
 
                 if (bad_metadata == 1) { res.status = 500; return; }
                 if (bad_metadata == 2) { res.set_content("{}", "application/json"); return; }
@@ -217,6 +224,15 @@ int main() {
             tecflix::VideoService cached_videos(temp.path / "cached-videos", 1,
                 tecflix::FfmpegTranscoder(fake_ffmpeg.string()), validator, nullptr,
                 "127.0.0.1", metadata_port, kCacheTtl);
+            // Tracing: the span opened for the incoming request travels to metadata.
+            constexpr const char* kStreamingSpan =
+                "00-4bf92f3577b34da6a3ce929d0e0e4736-b7ad6b7169203331-01";
+            cached_videos.EnableMetrics(
+                [](const std::string&, const std::string&, int, double) {},
+                [&](const std::string&, const std::string&, const std::string&) {
+                    return tecflix::observability::HttpMetricsTracker::Span{kStreamingSpan,
+                                                                           [](int) {}};
+                });
             RunningServer cached_running(cached_videos);
             httplib::Client cached_client("127.0.0.1", cached_running.port);
             cached_client.set_read_timeout(5);
@@ -243,6 +259,11 @@ int main() {
             }
             require(metadata_calls - calls_before == 1,
                     "Status, playlist and segment share one metadata call");
+            {
+                std::lock_guard<std::mutex> lock(traceparent_mutex);
+                require(metadata_traceparent == kStreamingSpan,
+                        "The metadata call carries the streaming span (same trace)");
+            }
 
             public_visibility = false;
             require(status(cached_client.Get(path, bearer(kTokenB)), "within TTL") == 200,

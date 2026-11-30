@@ -167,9 +167,9 @@ VideoService::~VideoService() {
     for (auto& worker : workers_) worker.join();
 }
 
-void VideoService::EnableMetrics(MetricsCallback callback) {
+void VideoService::EnableMetrics(MetricsCallback callback, SpanStarter start_span) {
     metrics_tracker_ = std::make_shared<tecflix::observability::HttpMetricsTracker>(
-        std::move(callback));
+        std::move(callback), std::move(start_span));
 }
 
 void VideoService::register_routes(httplib::Server& server, std::string cors_origin) {
@@ -325,6 +325,13 @@ bool VideoService::authorize_video(const httplib::Request& request,
         metadata.set_read_timeout(3);
         httplib::Headers headers;
         if (claims) headers.emplace("Authorization", request.get_header_value("Authorization"));
+        if (metrics_tracker_) {
+            auto traceparent = metrics_tracker_->TraceParent(request);
+            if (!traceparent.empty()) {
+                headers.emplace(tecflix::observability::HttpMetricsTracker::kTraceParentHeader,
+                                std::move(traceparent));
+            }
+        }
         const auto result = metadata.Get("/api/metadata/videos/" + video_id, headers);
         if (!result) return error(response, 503, "metadata_unavailable"), false;
 

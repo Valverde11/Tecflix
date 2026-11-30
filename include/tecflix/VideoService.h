@@ -22,7 +22,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace tecflix::observability { class HttpMetricsTracker; }
+#include "shared/observability/http_metrics.hpp"
 namespace tecflix {
 
 enum class JobStatus { queued, processing, ready, failed };
@@ -43,7 +43,10 @@ public:
 
     void register_routes(httplib::Server& server, std::string cors_origin = {});
     using MetricsCallback = std::function<void(const std::string&, const std::string&, int, double)>;
-    void EnableMetrics(MetricsCallback callback);
+    using SpanStarter = tecflix::observability::HttpMetricsTracker::SpanStarter;
+    // start_span es opcional: si se da, cada petición abre además un span de la traza y
+    // la consulta a metadata se reenvía con su traceparent (queda como hija en la traza).
+    void EnableMetrics(MetricsCallback callback, SpanStarter start_span = nullptr);
 
 private:
     void upload(const httplib::Request& request,

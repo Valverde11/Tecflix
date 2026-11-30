@@ -26,10 +26,10 @@ ApiServer::ApiServer(CatalogService& service, std::string cors_origin,
   video_controller_.RegisterRoutes(server_);
 }
 
-void ApiServer::EnableMetrics(MetricsCallBack callback) {
+void ApiServer::EnableMetrics(MetricsCallBack callback, SpanStarter start_span) {
   metrics_tracker_ =
       std::make_shared<tecflix::observability::HttpMetricsTracker>(
-          std::move(callback)
+          std::move(callback), std::move(start_span)
       );
 
   const auto tracker = metrics_tracker_;

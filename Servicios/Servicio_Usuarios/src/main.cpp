@@ -4,6 +4,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "tecflix/users/api_server.hpp"
 #include "tecflix/users/config.hpp"
@@ -68,10 +69,15 @@ int main() {
 #endif
     ApiServer server(controller, config.CorsOrigin(), ready);
 #ifdef TECFLIX_REAL_TELEMETRY
-    server.EnableMetrics([&telemetry](const std::string& method, const std::string& route,
-                                      int status, double seconds) {
-      telemetry.Http().Record(method, route, status, seconds);
-    });
+    server.EnableMetrics(
+        [&telemetry](const std::string& method, const std::string& route, int status,
+                     double seconds) { telemetry.Http().Record(method, route, status, seconds); },
+        [&telemetry](const std::string& method, const std::string& route,
+                     const std::string& traceparent) {
+          auto span = telemetry.Traces().StartServerSpan(method, route, traceparent);
+          return tecflix::observability::HttpMetricsTracker::Span{std::move(span.traceparent),
+                                                                  std::move(span.end)};
+        });
 #endif
 
     if (!server.Bind(kListenHost, config.Port())) {

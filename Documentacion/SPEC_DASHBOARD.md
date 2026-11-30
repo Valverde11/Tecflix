@@ -62,7 +62,7 @@ observability/
 - Prometheus recopila métricas propias de sí mismo, del Collector (`otel-collector:8888`), del exporter OTLP (`otel-metrics:9464`) y del Blackbox Exporter (`blackbox-exporter:9115`). El intervalo general es 15 s.
 - El job `service-health` consulta `/health` de las APIs reales en `host.docker.internal:8081`, `:8082` y `:8083` a través de Blackbox Exporter. El simulador `sample-service` es un componente de demostración independiente.
 - La configuración Blackbox valida HTTP 200 y un cuerpo que contenga `"status":"ok"`. `probe_success=1` indica que la comprobación pasó; `0` indica que no pasó. La comprobación no depende de que la API exporte métricas.
-- El Collector convierte los atributos del recurso (`service.name`, `service.instance.id`) en etiquetas de Prometheus. Aún solo tiene un pipeline de **métricas**; las trazas siguen pendientes.
+- El Collector convierte los atributos del recurso (`service.name`, `service.instance.id`) en etiquetas de Prometheus. Tiene dos pipelines: **métricas** hacia Prometheus y **trazas** hacia Tempo (`grafana/tempo:2.7.2`, configuración en `tempo.yaml`, solo dentro de la red Compose).
 - Grafana se aprovisiona desde archivos: datasource con uid `prometheus` y dashboard `tecflix-system` (carpeta Tecflix, archivo `grafana/dashboards/tecflix-system.json`, montado de solo lectura). Los cambios se hacen en el archivo, no en la interfaz.
 - Comandos (desde `observability/stack/`): `docker compose up -d`, `docker compose ps`, `docker compose down` (conserva datos), `docker compose down -v` (borra datos).
 
@@ -168,7 +168,7 @@ Pruebas rápidas sin OpenTelemetry: `cmake -S observability -B observability/bui
 | Requisito (`SPEC.md`) | Estado |
 |---|---|
 | Métricas con OpenTelemetry en el dashboard | **Hecho** para métricas HTTP (latencia, errores, tráfico) |
-| **Traces** | **Pendiente** (no hay SDK de trazas ni pipeline en el Collector) |
+| **Traces** | **Hecho**: span de servidor por petición en las tres APIs, propagación W3C streaming → metadata, pipeline Collector → Tempo y datasource/paneles en Grafana |
 | Salud de cada componente | **Parcial**: ahora existe un probe independiente para `sample-service`; faltan targets de las APIs reales y validación en runtime |
 | CPU y memoria, throughput de streaming | **Pendiente** |
 | Integración con las APIs reales | **Pendiente**: ninguna API usa aún la librería |
@@ -199,7 +199,7 @@ Pruebas rápidas sin OpenTelemetry: `cmake -S observability -B observability/bui
 2. **Integrar una API real** cuando exista, siguiendo `observability/docs/integracion.md`; añadir su `/health` como target con `service_name` y `service_instance_id` y validar métricas reales.
 3. **Salud y recursos:** implementar métricas de uptime, memoria y CPU del proceso con una interfaz propia, implementaciones por sistema operativo (macOS, Linux, Windows) y pruebas con una versión falsa; añadir paneles de recursos.
 4. **Instancia por defecto** = nombre del equipo (hostname), manteniendo IDs únicos entre las dos máquinas.
-5. **Traces:** elegir backend con el equipo, agregar el SDK de trazas y un pipeline en el Collector; un span por solicitud en el envoltorio de las APIs.
+5. **Traces (hecho):** pendiente opcional: spans hijos dentro de cada servicio (consulta a Mongo, PBKDF2) y propagación streaming → users en las operaciones de cuota.
 6. **Métricas de streaming** (bytes entregados, transcodificaciones, duración) cuando exista la API de streaming.
 7. **CI:** revisar que `.github/workflows/observability.yml` pase en GitHub, que el umbral de 90 % refleje el alcance acordado, y decidir el trabajo de Windows.
 8. **Versión 2.0:** definir conectividad segura a APIs en otra máquina, evaluar un segundo Collector y parametrizar el stack por entorno.
@@ -266,4 +266,4 @@ Grafana: `http://localhost:3000/d/tecflix-system/tecflix-system-overview`.
 - Los percentiles pueden dar `NaN` cuando no hay incrementos suficientes en la ventana; se observó que las rutas adicionales empezaron a tener valores tras generar tráfico. El p95 repetido de 23,75 ms es interpolación del histograma, no una latencia exacta.
 - En el panel 5xx usar `or on(service_name)` con `0 * tasa_total` para mostrar 0% en ausencia de errores, conservar los filtros `$service` y `$instance`, y configurar la unidad `Percent (0-100)`.
 
-En V1 la telemetría validada es de **métricas HTTP**. No afirmar que se exportan trazas distribuidas reales sin una prueba específica de trazas.
+En V1 la telemetría validada era de **métricas HTTP**. En V2 se agregaron trazas y se verificaron de extremo a extremo: una petición `GET /api/videos/:id` a streaming con `traceparent` produjo en Tempo el span de streaming y, como hijo, el de `GET /api/metadata/videos/:id`.

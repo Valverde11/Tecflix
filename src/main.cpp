@@ -156,10 +156,15 @@ int main() {
 #ifdef TECFLIX_REAL_TELEMETRY
     const auto telemetry_config = tecflix::telemetry::ConfigFromEnv("streaming-service");
     tecflix::telemetry::Telemetry telemetry(telemetry_config);
-    videos.EnableMetrics([&telemetry](const std::string& method, const std::string& route,
-                                      int status, double seconds) {
-        telemetry.Http().Record(method, route, status, seconds);
-    });
+    videos.EnableMetrics(
+        [&telemetry](const std::string& method, const std::string& route, int status,
+                     double seconds) { telemetry.Http().Record(method, route, status, seconds); },
+        [&telemetry](const std::string& method, const std::string& route,
+                     const std::string& traceparent) {
+            auto span = telemetry.Traces().StartServerSpan(method, route, traceparent);
+            return tecflix::observability::HttpMetricsTracker::Span{std::move(span.traceparent),
+                                                                    std::move(span.end)};
+        });
 #endif
     httplib::Server server;
     server.set_payload_max_length(kMaxUploadBytes);

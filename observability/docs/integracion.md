@@ -53,6 +53,7 @@ Hacer lo mismo para `/health` y las demás rutas. Verificar que las rutas dinám
 | `OTEL_SERVICE_NAME` | `user-service` | Nombre lógico del servicio |
 | `SERVICE_INSTANCE_ID` | `local-dev` | ID único para esta instancia |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` | Endpoint base del Collector OTLP/HTTP |
+| `TECFLIX_TRACE_SAMPLE_RATIO` | `0.1` | Fracción de trazas nuevas que se guardan (0-1, por defecto 1). Bajarla en pruebas de carga largas |
 | `PORT` | `8081` | Puerto HTTP del servicio; nombre según la implementación de cada API |
 
 En despliegues con dos instancias, `SERVICE_INSTANCE_ID` debe ser diferente en cada una. Si el servicio se ejecuta en el host y el Collector en Docker Desktop, el endpoint local suele ser `http://localhost:4318`; si el servicio se ejecuta dentro de la red de Compose, se usa `http://otel-collector:4318`.

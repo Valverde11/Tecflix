@@ -53,9 +53,9 @@ ApiServer::ApiServer(UserController& users, const std::string& cors_origin,
   users.RegisterRoutes(server_);
 }
 
-void ApiServer::EnableMetrics(MetricsCallback callback) {
+void ApiServer::EnableMetrics(MetricsCallback callback, SpanStarter start_span) {
   metrics_tracker_ = std::make_shared<tecflix::observability::HttpMetricsTracker>(
-      std::move(callback));
+      std::move(callback), std::move(start_span));
   const auto tracker = metrics_tracker_;
   server_.set_pre_routing_handler([tracker](const httplib::Request& req,
                                             httplib::Response&) {
