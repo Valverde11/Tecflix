@@ -36,6 +36,19 @@ for pattern in pqxx mongocxx bsoncxx; do
   cp -L "$candidate" "$pkg/lib/$soname"
   patchelf --set-rpath '$ORIGIN' "$pkg/lib/$soname"
 done
+bundle_runtime_library() {
+  local soname=$1 source
+  source=$(ldconfig -p | awk -v soname="$soname" '$1 == soname {print $NF; exit}')
+  if [[ -z "$source" || ! -f "$source" ]]; then
+    echo "No se encontró la biblioteca runtime requerida: $soname" >&2
+    exit 1
+  fi
+  cp -L "$source" "$pkg/lib/$soname"
+  patchelf --set-rpath '$ORIGIN' "$pkg/lib/$soname"
+}
+bundle_runtime_library libmongoc-1.0.so.0
+bundle_runtime_library libbson-1.0.so.0
+bundle_runtime_library libutf8proc.so.3
 cp -R "$prefix/licenses" "$pkg/"
 cp Documentacion/README_BINARIOS_LINUX_ARM64.md "$pkg/README.md"
 (
