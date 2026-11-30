@@ -31,6 +31,12 @@ function newSecret(): string {
   return randomBytes(SECRET_BYTES).toString('hex');
 }
 
+// La prueba de cuota llena la cuota como lo haría streaming, con X-Service-Token. Por eso el
+// secreto se comparte: si viene del entorno (el CI lo da) se usa ese; si no, se crea uno y se
+// deja en process.env, que heredan los procesos de Playwright que corren las pruebas.
+const SERVICE_SECRET = process.env.SERVICE_SECRET ?? newSecret();
+process.env.SERVICE_SECRET = SERVICE_SECRET;
+
 // CI entrega una copia extraída exclusiva para este ensayo con APIs reales.
 const packageDir = process.env.E2E_PACKAGE_DIR;
 if (packageDir) {
