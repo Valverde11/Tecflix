@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { loadApiConfig, type ApiConfig } from './api/apiConfig';
+import { loadApiConfig, loadPublicConfig, type ApiConfig } from './api/apiConfig';
 import { createServices } from './api/createServices';
 import { App } from './App';
 import './styles/global.css';
@@ -29,12 +29,29 @@ if (rootElement === null) {
   throw new Error('index.html no tiene el elemento #root');
 }
 
-const config = loadApiConfig(import.meta.env);
-await startVideoApisMock(config);
-const services = createServices(config, window.sessionStorage);
+async function readConfig(): Promise<ApiConfig> {
+  if (import.meta.env.DEV) return loadApiConfig(import.meta.env);
+  const response = await fetch('/config.json', { cache: 'no-store' });
+  if (!response.ok) throw new Error(`config.json devolvió HTTP ${String(response.status)}`);
+  const settings: unknown = await response.json();
+  return loadPublicConfig(settings, new URL(window.location.href));
+}
 
-createRoot(rootElement).render(
-  <StrictMode>
-    <App services={services} />
-  </StrictMode>,
-);
+const root = createRoot(rootElement);
+try {
+  const config = await readConfig();
+  await startVideoApisMock(config);
+  const services = createServices(config, window.sessionStorage);
+  root.render(
+    <StrictMode>
+      <App services={services} />
+    </StrictMode>,
+  );
+} catch (error) {
+  root.render(
+    <p role="alert">
+      No se pudo iniciar Tecflix. Revisa {import.meta.env.DEV ? '.env' : 'config.json'}.{' '}
+      {error instanceof Error ? error.message : 'Configuración inválida'}
+    </p>,
+  );
+}

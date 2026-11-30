@@ -98,6 +98,12 @@ jobs:
           npm run build
           npm run coverage
           npx playwright install chromium
+      - name: Verify extracted web package in Chromium
+        working-directory: Aplicacion_Web
+        run: |
+          (cd dist && zip -qr "$RUNNER_TEMP/tecflix-web.zip" .)
+          unzip -q "$RUNNER_TEMP/tecflix-web.zip" -d "$RUNNER_TEMP/tecflix-web"
+          node scripts/check-package.mjs "$RUNNER_TEMP/tecflix-web"
       - name: Upload web application build
         uses: actions/upload-artifact@v7
         with:
@@ -107,6 +113,8 @@ jobs:
       - name: Verify MongoDB primary loss and recovery
         run: python3 scripts/tecflix_v2_mongo_replica_lab.py --metadata build/v2/metadata/metadata-service
       - name: Verify users failover, quota and real browser playback
+        env:
+          E2E_PACKAGE_DIR: ${{ runner.temp }}/tecflix-web
         shell: bash
         run: |
           set -euo pipefail
