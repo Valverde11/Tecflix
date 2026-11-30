@@ -1,7 +1,8 @@
-# PROVISIONAL: Metadata has two replicas. Users and Streaming remain single.
-# This topology is not equivalent to the V2 requirement of two instances per API.
+# PROVISIONAL: two processes per API for login/read-only harness runs only.
+# Shared local files are not safe for uploads, metadata edits, or other writes.
+# This is not a two-machine HA topology and does not satisfy physical SPOF removal.
 services:
-  users:
+  users-1:
     build:
       context: ../..
       dockerfile: deploy/loadtest/Dockerfile.users
@@ -20,7 +21,26 @@ services:
       timeout: 3s
       retries: 20
 
-  metadata:
+  users-2:
+    build:
+      context: ../..
+      dockerfile: deploy/loadtest/Dockerfile.users
+    environment:
+      PORT: "8081"
+      DATA_DIR: /var/lib/tecflix/users
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET to a secret of at least 32 bytes}
+      SERVICE_SECRET: ${SERVICE_SECRET:?Set SERVICE_SECRET to a secret of at least 32 bytes}
+    volumes:
+      - users-data:/var/lib/tecflix/users
+    networks: [dual]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8081/health >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  metadata-1:
     build:
       context: ../..
       dockerfile: deploy/loadtest/Dockerfile.metadata
@@ -30,15 +50,29 @@ services:
       MONGO_URI: mongodb://mongo:27017
       MONGO_DB: tecflix_metadata
     networks: [dual]
-    deploy:
-      replicas: ${METADATA_REPLICAS:-2}
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8082/health >/dev/null"]
       interval: 5s
       timeout: 3s
       retries: 20
 
-  streaming:
+  metadata-2:
+    build:
+      context: ../..
+      dockerfile: deploy/loadtest/Dockerfile.metadata
+    environment:
+      PORT: "8082"
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET to a secret of at least 32 bytes}
+      MONGO_URI: mongodb://mongo:27017
+      MONGO_DB: tecflix_metadata
+    networks: [dual]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8082/health >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  streaming-1:
     build:
       context: ../..
       dockerfile: deploy/loadtest/Dockerfile.streaming
@@ -53,9 +87,34 @@ services:
       - streaming-data:/var/lib/tecflix/streaming
     networks: [dual]
     depends_on:
-      users:
+      users-1:
         condition: service_healthy
-      metadata:
+      metadata-1:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8083/health >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  streaming-2:
+    build:
+      context: ../..
+      dockerfile: deploy/loadtest/Dockerfile.streaming
+    environment:
+      TECFLIX_PORT: "8083"
+      TECFLIX_STORAGE: /var/lib/tecflix/streaming
+      TECFLIX_FFMPEG: /usr/bin/ffmpeg
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET to a secret of at least 32 bytes}
+      TECFLIX_ENABLE_QUOTAS: "0"
+      TECFLIX_ENABLE_METADATA_AUTH: "0"
+    volumes:
+      - streaming-data:/var/lib/tecflix/streaming
+    networks: [dual]
+    depends_on:
+      users-2:
+        condition: service_healthy
+      metadata-2:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8083/health >/dev/null"]
@@ -66,18 +125,24 @@ services:
   nginx:
     image: nginx:1.28.0-alpine
     volumes:
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx.dual.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
-      - "127.0.0.1:8181:8081"
-      - "127.0.0.1:8182:8082"
-      - "127.0.0.1:8183:8083"
+      - "127.0.0.1:${LOADTEST_DUAL_USERS_PORT:-8181}:8081"
+      - "127.0.0.1:${LOADTEST_DUAL_METADATA_PORT:-8182}:8082"
+      - "127.0.0.1:${LOADTEST_DUAL_STREAMING_PORT:-8183}:8083"
     networks: [dual]
     depends_on:
-      users:
+      users-1:
         condition: service_healthy
-      metadata:
+      users-2:
         condition: service_healthy
-      streaming:
+      metadata-1:
+        condition: service_healthy
+      metadata-2:
+        condition: service_healthy
+      streaming-1:
+        condition: service_healthy
+      streaming-2:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/health >/dev/null"]

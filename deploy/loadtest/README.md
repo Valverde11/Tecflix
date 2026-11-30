@@ -1,19 +1,22 @@
-# Tecflix load-test topology
+# Topología local para loadtest de Tecflix
 
-The single Compose file starts one instance of each API. The dual file is explicitly **provisional, solo valida la herramienta**: it runs two Metadata replicas behind Nginx, but only one Users and one Streaming instance. It does not satisfy the V2 requirement of two instances per API. The team has not authorized changes to Users or Streaming persistence.
+El Compose single arranca un proceso por API. El Compose dual declara dos procesos de Users, Metadata y Streaming detrás de Nginx; `docker compose config -q` pasa. Sigue marcado **“provisional, solo valida la herramienta”**: ambos grupos comparten host, Mongo standalone y volúmenes locales. No demuestra disponibilidad física ni consistencia distribuida.
+# Topología local para loadtest de Tecflix
 
-Nginx exposes Users, Metadata and Streaming at ports 8081, 8082 and 8083 for single; dual uses host ports 8181, 8182 and 8183. Compose healthchecks actively check each `/health` endpoint. Nginx uses passive upstream failure detection (`max_fails`/`fail_timeout`); it is not an active health-check module.
+El Compose single arranca un proceso por API. El Compose dual declara dos procesos de Users, Metadata y Streaming detrás de Nginx; `docker compose config -q` pasa. Sigue marcado **“provisional, solo valida la herramienta”**: ambos grupos comparten host, Mongo standalone y volúmenes locales. No demuestra disponibilidad física ni consistencia distribuida.
+
+Nginx expone Users, Metadata y Streaming en 8081, 8082 y 8083 para single; dual usa 8181, 8182 y 8183. Compose comprueba `/health`; Nginx usa detección pasiva de fallos. Esta topología se admite solo para `login` y `read-only`.
 
 ## Start
 
-From the repository root, generate local secrets in the same shell for both projects. They are not written to the repository:
+Desde la raíz, genera secretos locales en la misma terminal para ambos proyectos. No se escriben al repositorio:
 
 ```bash
 export AUTH_SECRET="$(openssl rand -hex 32)"
 export SERVICE_SECRET="$(openssl rand -hex 32)"
 ```
 
-Start single first. It creates isolated single/dual service networks, attaches Mongo to both, and creates the persistent test volumes:
+Inicia single primero. Crea las redes single/dual, conecta Mongo a ambas y crea los volúmenes de prueba:
 
 ```bash
 docker compose -p tecflix-loadtest-single \
@@ -22,9 +25,9 @@ docker compose -p tecflix-loadtest-single \
   -f deploy/loadtest/docker-compose.single.yml ps
 ```
 
-Seed the existing test account, a Metadata record and a ready video using the team's normal authorized setup procedure. Finish seeding before starting dual. Both topologies reuse the same Users/Streaming volumes and Mongo database so the read-only/login comparison sees the same fixture.
+Siembra una cuenta de prueba, el registro de Metadata y un video listo con el procedimiento autorizado del equipo. Termina antes de iniciar dual. Ambas topologías reutilizan los volúmenes Users/Streaming y la misma base Mongo para que login/read-only consulten el mismo fixture.
 
-Start dual with two Metadata replicas by default (`METADATA_REPLICAS` can override the count):
+Inicia dual; el archivo declara dos instancias explícitas de cada API:
 
 ```bash
 docker compose -p tecflix-loadtest-dual \
@@ -33,7 +36,7 @@ docker compose -p tecflix-loadtest-dual \
   -f deploy/loadtest/docker-compose.dual.yml ps
 ```
 
-Verify both ingress sets:
+Verifica ambos ingresos:
 
 ```bash
 for port in 8081 8082 8083 8181 8182 8183; do
@@ -41,7 +44,7 @@ for port in 8081 8082 8083 8181 8182 8183; do
 done
 ```
 
-Run only the existing `login` or `read-only` load scenarios. Do not upload, delete, change quotas, or modify metadata while both projects are up: Users and Streaming storage is shared without inter-process write coordination. The generated JSON/CSV is marked **provisional, solo valida la herramienta**.
+Ejecuta solo `login` o `read-only`. No subas, borres, edites metadata ni cambies cuotas mientras ambos proyectos estén arriba: Users y Streaming comparten almacenamiento sin coordinación de escritura; Metadata usa un Mongo standalone. Los JSON/CSV conservan la marca **“provisional, solo valida la herramienta”**.
 
 Stop dual before single. Keep the volumes for repeat runs; `down -v` deletes the seeded databases and files:
 
@@ -52,4 +55,4 @@ docker compose -p tecflix-loadtest-single \
   -f deploy/loadtest/docker-compose.single.yml down
 ```
 
-The single and dual files use the same service images, secrets, environment and volumes. The only intended service-count difference is Metadata: one instance in single, two by default in dual. Users and Streaming remain one instance in both.
+Single y dual usan las mismas imágenes, secretos, entorno y volúmenes. El conteo local dual es 2/2/2, pero no equivale a dos máquinas ni a HA. No ejecutar `upload` hasta implementar y validar persistencia compartida, exclusión entre escritores y fencing.
