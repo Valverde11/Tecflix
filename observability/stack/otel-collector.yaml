@@ -6,11 +6,19 @@ receivers:
       http:
         endpoint: 0.0.0.0:4318
 
+processors:
+  # Agrupa spans antes de enviarlos a Tempo (menos llamadas de red bajo carga).
+  batch: {}
+
 exporters:
   prometheus:
     endpoint: 0.0.0.0:9464
     resource_to_telemetry_conversion:
       enabled: true
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true   # red interna de Compose
 
 service:
   telemetry:
@@ -20,3 +28,7 @@ service:
     metrics:
       receivers: [otlp]
       exporters: [prometheus]
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp/tempo]

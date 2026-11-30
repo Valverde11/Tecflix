@@ -7,10 +7,8 @@
 #include "tecflix/metadata/catalog_service.hpp"
 #include "tecflix/metadata/health_controller.hpp"
 #include "tecflix/metadata/video_controller.hpp"
+#include "shared/observability/http_metrics.hpp"
 
-namespace tecflix::observability{
-  class HttpMetricsTracker;
-}
 namespace tecflix::metadata {
 
 // Servidor HTTP del servicio: es dueño del httplib::Server y registra las rutas de todos
@@ -22,7 +20,9 @@ class ApiServer {
   // autorizado (la aplicación React); viene de CORS_ORIGIN.
   using MetricsCallBack = std::function<void(const std::string&, const std::string&, int, double)>;
 
-  void EnableMetrics(MetricsCallBack callback);
+  using SpanStarter = tecflix::observability::HttpMetricsTracker::SpanStarter;
+  // start_span es opcional: si se da, cada petición abre además un span de la traza.
+  void EnableMetrics(MetricsCallBack callback, SpanStarter start_span = nullptr);
   ApiServer(CatalogService& service, std::string cors_origin, std::string auth_secret);
 
   ApiServer(const ApiServer&) = delete;

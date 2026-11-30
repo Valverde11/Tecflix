@@ -1,5 +1,7 @@
 #include <exception>
 #include <iostream>
+#include <string>
+#include <utility>
 
 #include "tecflix/metadata/api_server.hpp"
 #include "tecflix/metadata/catalog_service.hpp"
@@ -30,15 +32,14 @@ int main() {
     tecflix::metadata::ApiServer server(service, config.CorsOrigin(), config.AuthSecret());
     #ifdef TECFLIX_REAL_TELEMETRY
     server.EnableMetrics(
-      [&telemetry](
-        const std::string& method,
-        const std::string& route,
-        int status,
-        double seconds
-    ) {
-        telemetry.Http().Record(method, route, status, seconds);
-    }
-    );
+      [&telemetry](const std::string& method, const std::string& route, int status,
+                   double seconds) { telemetry.Http().Record(method, route, status, seconds); },
+      [&telemetry](const std::string& method, const std::string& route,
+                   const std::string& traceparent) {
+        auto span = telemetry.Traces().StartServerSpan(method, route, traceparent);
+        return tecflix::observability::HttpMetricsTracker::Span{std::move(span.traceparent),
+                                                                std::move(span.end)};
+      });
     #endif
 
     if (!server.Bind(kListenHost, config.Port())) {

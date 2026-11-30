@@ -79,3 +79,41 @@ TEST(Telemetry, ConstructsRecordAndFlushes) {
     telemetry.Http().Record("GET", "/videos/:id", 200, 0.05);
     (void)telemetry.ForceFlush();   // sin assert. con OTel real y sin Collector puede dar false
 }
+
+TEST(ConfigFromEnv, ReadsTheTraceSampleRatio) {
+    ScopedEnv ratio("TECFLIX_TRACE_SAMPLE_RATIO", "0.25");
+    EXPECT_DOUBLE_EQ(ConfigFromEnv("svc").trace_sample_ratio, 0.25);
+}
+
+TEST(ConfigFromEnv, KeepsEveryTraceWhenTheRatioIsNotDefined) {
+    ScopedEnv ratio("TECFLIX_TRACE_SAMPLE_RATIO", nullptr);
+    EXPECT_DOUBLE_EQ(ConfigFromEnv("svc").trace_sample_ratio, 1.0);
+}
+
+TEST(ParseSampleRatio, AcceptsTheLimitsAndValuesInBetween) {
+    EXPECT_DOUBLE_EQ(ParseSampleRatio("0"), 0.0);
+    EXPECT_DOUBLE_EQ(ParseSampleRatio("0.1"), 0.1);
+    EXPECT_DOUBLE_EQ(ParseSampleRatio("1"), 1.0);
+}
+
+TEST(ParseSampleRatio, FallsBackToOneForInvalidText) {
+    EXPECT_DOUBLE_EQ(ParseSampleRatio(""), 1.0);
+    EXPECT_DOUBLE_EQ(ParseSampleRatio("abc"), 1.0);
+    EXPECT_DOUBLE_EQ(ParseSampleRatio("0.5x"), 1.0);   // basura al final
+    EXPECT_DOUBLE_EQ(ParseSampleRatio("-0.1"), 1.0);
+    EXPECT_DOUBLE_EQ(ParseSampleRatio("1.5"), 1.0);
+    EXPECT_DOUBLE_EQ(ParseSampleRatio("nan"), 1.0);
+}
+
+TEST(TracesURL, AppendsTracesPathWithoutDuplicatingSlashes) {
+    EXPECT_EQ(TracesURL("http://localhost:4318//"), "http://localhost:4318/v1/traces");
+}
+
+TEST(NoOpHttpTracer, ReturnsASpanThatCanBeClosedAndHasNoTraceParent) {
+    NoOpHttpTracer noop;
+    HttpTracer& tracer = noop;
+    const ServerSpan span = tracer.StartServerSpan("GET", "/health", "");
+    EXPECT_TRUE(span.traceparent.empty());
+    span.end(200);
+}
+

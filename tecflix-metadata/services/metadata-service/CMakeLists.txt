@@ -50,8 +50,9 @@ add_library(metadata_core
     src/video_validation.cpp
 )
 target_include_directories(metadata_core PUBLIC include)
+# PUBLIC: api_server.hpp incluye shared/observability/http_metrics.hpp.
 target_include_directories(
-    metadata_core PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../.."
+    metadata_core PUBLIC "${CMAKE_CURRENT_LIST_DIR}/../../.."
 )
 target_link_libraries(metadata_core
     PUBLIC httplib::httplib nlohmann_json::nlohmann_json tecflix_auth

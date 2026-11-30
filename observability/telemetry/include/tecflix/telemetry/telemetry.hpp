@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -20,6 +21,35 @@ namespace tecflix::telemetry {
         void Record(const std::string&, const std::string&, int, double) override {}
     };
 
+    // Un span de servidor abierto: una petición HTTP en curso dentro de una traza.
+    struct ServerSpan {
+        // Encabezado W3C "traceparent" de ESTE span. Se reenvía en las llamadas a otros
+        // servicios para que sus spans queden como hijos en la misma traza. Vacío si no se traza.
+        std::string traceparent;
+        // Cierra el span con el código HTTP final. Llamarlo una sola vez.
+        std::function<void(int status_code)> end;
+    };
+
+    // Contrato de las trazas, con las mismas reglas que HttpMetrics: `route` es el patrón
+    // ("/api/videos/:id"), nunca la URL real.
+    class HttpTracer {
+        public:
+            virtual ~HttpTracer() = default;
+            // `incoming_traceparent` es el encabezado recibido (puede venir vacío o inválido:
+            // en ese caso la petición empieza una traza nueva).
+            virtual ServerSpan StartServerSpan(const std::string& method, const std::string& route,
+                                               const std::string& incoming_traceparent) = 0;
+    };
+
+    // Versión "muda" de las trazas, para pruebas y compilaciones sin OpenTelemetry.
+    class NoOpHttpTracer final : public HttpTracer {
+        public:
+            ServerSpan StartServerSpan(const std::string&, const std::string&,
+                                       const std::string&) override {
+                return ServerSpan{"", [](int) {}};
+            }
+    };
+
     class Telemetry {
         public:
             explicit Telemetry(const Config& config);
@@ -29,7 +59,8 @@ namespace tecflix::telemetry {
             Telemetry& operator=(const Telemetry&) = delete;
 
             HttpMetrics& Http();
-            bool ForceFlush();                              // true si todo se envió
+            HttpTracer& Traces();
+            bool ForceFlush();                              // true si métricas y trazas se enviaron
 
         private:
             struct Impl;

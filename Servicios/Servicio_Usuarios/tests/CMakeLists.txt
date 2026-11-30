@@ -23,6 +23,7 @@ add_executable(user_service_tests
     user_service_test.cpp
     user_validator_test.cpp
     username_index_test.cpp
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../shared/observability/tests/http_metrics_tracker_test.cpp"
 )
 target_link_libraries(user_service_tests PRIVATE
     user_service_core GTest::gtest_main user_service_warnings

@@ -48,7 +48,8 @@ add_library(user_service_core
     src/user_controller.cpp
 )
 target_include_directories(user_service_core PUBLIC include)
-target_include_directories(user_service_core PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../..")
+# PUBLIC: api_server.hpp incluye shared/observability/http_metrics.hpp.
+target_include_directories(user_service_core PUBLIC "${CMAKE_CURRENT_LIST_DIR}/../..")
 target_link_libraries(user_service_core
     PUBLIC
         httplib::httplib

@@ -10,7 +10,7 @@ Tecflix es una aplicación web de streaming formada por una interfaz React/TypeS
 - **Backend:** APIs C++17; el modo PostgreSQL de Users usa C++20.
 - **Persistencia:** Users V1 guarda datos binarios e índices B-tree en disco; Metadata usa MongoDB en integración real y ofrece repositorio en memoria para pruebas; Streaming persiste registros y medios en filesystem.
 - **Video:** FFmpeg genera manifiestos y segmentos HLS.
-- **Observabilidad:** OpenTelemetry exporta métricas HTTP vía OTLP hacia Collector, Prometheus y Grafana. No se declaran trazas distribuidas hasta verificarlas de extremo a extremo.
+- **Observabilidad:** OpenTelemetry exporta métricas HTTP y trazas vía OTLP hacia el Collector; las métricas van a Prometheus, las trazas a Tempo, y Grafana muestra ambas.
 - **Pruebas:** CTest/GoogleTest, Vitest y Playwright en GitHub Actions.
 - **Load testing:** ejecutable C++17 `tecflix-loadtest`; las campañas reales son manuales y requieren destinos autorizados.
 
@@ -51,9 +51,9 @@ Tecflix es una aplicación web de streaming formada por una interfaz React/TypeS
   - Los registros y archivos de medios son locales al proceso/despliegue actual. Locks de proceso no prueban exclusión entre hosts; la promoción remota requiere almacenamiento compartido o replicado, coordinación y fencing verificados.
 
 ### 3.5. Dashboard y Observabilidad
-- **Instrumentación:** `observability/telemetry/` exporta métricas HTTP de las APIs.
+- **Instrumentación:** `observability/telemetry/` exporta métricas HTTP y un span de servidor por petición en las tres APIs.
 - **Métricas y salud:** Prometheus/Grafana consultan métricas OTLP y sondas HTTP independientes. `tecflix-loadtest` no recoge CPU/RAM; si se reportan, deben provenir de una fuente y ventana observadas.
-- **Trazas:** requisito pendiente hasta verificar instrumentación, recepción, almacenamiento y visualización extremo a extremo.
+- **Trazas:** cada petición abre un span con la ruta normalizada y el código HTTP; si llega un encabezado W3C `traceparent`, el span continúa esa traza. Streaming reenvía su `traceparent` al consultar a metadata, así que la verificación de visibilidad aparece como hija en la misma traza. El Collector las envía a Tempo (`observability/stack/tempo.yaml`) y el dashboard tiene paneles de trazas con error y trazas lentas. `TECFLIX_TRACE_SAMPLE_RATIO` (0-1, por defecto 1) limita las trazas nuevas que se guardan.
 
 ---
 

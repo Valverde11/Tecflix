@@ -1,6 +1,7 @@
 #include "tecflix/telemetry/config.hpp"
 
 #include <cstdlib>
+#include <utility>
 
 namespace tecflix::telemetry {
     namespace {     // vuelve EnvOr privada de este archivo, nadie más la puede usar
@@ -12,6 +13,13 @@ namespace tecflix::telemetry {
             }
             return value;
         }
+
+        std::string WithoutTrailingSlashes(std::string base) {
+            while (!base.empty() && base.back() == '/') {
+                base.pop_back();    // quita barras finales para no duplicarlas
+            }
+            return base;
+        }
     }   // namespace
 
     Config ConfigFromEnv(const std::string& default_service_name) {
@@ -20,6 +28,7 @@ namespace tecflix::telemetry {
             EnvOr("SERVICE_INSTANCE_ID", "instance-1"),                     // Guardamos la dirección base en http://localhost:4318
             EnvOr("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318"),   // estándar de OpenTelemetry
             EnvOr("TECFLIX_OTLP_SECONDARY_ENDPOINT", ""),
+            ParseSampleRatio(EnvOr("TECFLIX_TRACE_SAMPLE_RATIO", "")),
         };
     }
 
@@ -28,9 +37,25 @@ namespace tecflix::telemetry {
     }
 
     std::string MetricsURL(std::string base) {
-        while (!base.empty() && base.back() == '/') {
-            base.pop_back();    // quita barras finales para no duplicarlas
+        return WithoutTrailingSlashes(std::move(base)) + "/v1/metrics";
+    }
+
+    std::string TracesURL(std::string base) {
+        return WithoutTrailingSlashes(std::move(base)) + "/v1/traces";
+    }
+
+    double ParseSampleRatio(const std::string& text) {
+        constexpr double kKeepAll = 1.0;
+        if (text.empty()) {
+            return kKeepAll;
         }
-        return base + "/v1/metrics";
+        char* end = nullptr;
+        const double ratio = std::strtod(text.c_str(), &end);
+        const bool fully_parsed = end != nullptr && *end == '\0';
+        // !(a <= b) también descarta NaN, que no cumple ninguna comparación.
+        if (!fully_parsed || !(ratio >= 0.0) || !(ratio <= 1.0)) {
+            return kKeepAll;
+        }
+        return ratio;
     }
 }   //namespace tecflix::telemetry

@@ -4,10 +4,15 @@
 #include <cstdint>
 #include <initializer_list>
 #include <memory>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "opentelemetry/common/attribute_value.h"
 #include "opentelemetry/context/context.h"
+#include "opentelemetry/context/propagation/text_map_propagator.h"
+#include "opentelemetry/exporters/otlp/otlp_http_exporter_factory.h"
+#include "opentelemetry/exporters/otlp/otlp_http_exporter_options.h"
 #include "opentelemetry/exporters/otlp/otlp_http_metric_exporter_factory.h"
 #include "opentelemetry/exporters/otlp/otlp_http_metric_exporter_options.h"
 #include "opentelemetry/metrics/sync_instruments.h"
@@ -25,6 +30,16 @@
 #include "opentelemetry/sdk/metrics/view/view.h"
 #include "opentelemetry/sdk/metrics/view/view_registry.h"
 #include "opentelemetry/sdk/resource/resource.h"
+#include "opentelemetry/sdk/trace/batch_span_processor_factory.h"
+#include "opentelemetry/sdk/trace/batch_span_processor_options.h"
+#include "opentelemetry/sdk/trace/samplers/parent_factory.h"
+#include "opentelemetry/sdk/trace/samplers/trace_id_ratio_factory.h"
+#include "opentelemetry/sdk/trace/tracer_provider.h"
+#include "opentelemetry/sdk/trace/tracer_provider_factory.h"
+#include "opentelemetry/trace/context.h"
+#include "opentelemetry/trace/propagation/http_trace_context.h"
+#include "opentelemetry/trace/span_startoptions.h"
+#include "opentelemetry/trace/tracer.h"
 
 namespace tecflix::telemetry {
     namespace {
@@ -33,6 +48,8 @@ namespace tecflix::telemetry {
         namespace metrics_sdk = opentelemetry::sdk::metrics;
         namespace nostd = opentelemetry::nostd;
         namespace otlp = opentelemetry::exporter::otlp;
+        namespace trace_api = opentelemetry::trace;
+        namespace trace_sdk = opentelemetry::sdk::trace;
 
         // Una sola fuente de verdad: el medidor y la "vista" de los buckets DEBEN usar el mismo nombre.
         constexpr const char* kMeterName = "tecflix.telemetry";
@@ -66,12 +83,113 @@ namespace tecflix::telemetry {
                 nostd::shared_ptr<metrics_api::Histogram<double>> request_duration_;
             };
         
-        std::shared_ptr<metrics_sdk::MeterProvider> StartMetrics(const Config& config) {
-            auto resource = opentelemetry::sdk::resource::Resource::Create({
+        // Métricas y trazas llevan la misma identidad, para poder cruzarlas en Grafana.
+        opentelemetry::sdk::resource::Resource MakeResource(const Config& config) {
+            return opentelemetry::sdk::resource::Resource::Create({
                 {"service.name", config.service_name.c_str()},
-                {"service.instance.id", config.instance_id.c_str()}    
+                {"service.instance.id", config.instance_id.c_str()}
             });
+        }
 
+        // URLs a las que se exporta una señal: el Collector principal y, si se configuró
+        // uno distinto, el secundario (V2: si se cae una máquina, la otra sigue recibiendo).
+        std::vector<std::string> ExportURLs(const Config& config,
+                                            std::string (*to_url)(std::string)) {
+            std::vector<std::string> urls{to_url(config.otlp_endpoint)};
+            if (!config.secondary_otlp_endpoint.empty()) {
+                auto secondary = to_url(config.secondary_otlp_endpoint);
+                if (secondary != urls.front()) urls.push_back(std::move(secondary));
+            }
+            return urls;
+        }
+
+        // Lee y escribe solo el encabezado "traceparent" (W3C Trace Context).
+        class TraceParentCarrier final : public opentelemetry::context::propagation::TextMapCarrier {
+            public:
+                explicit TraceParentCarrier(std::string traceparent = {})
+                    : traceparent_(std::move(traceparent)) {}
+
+                nostd::string_view Get(nostd::string_view key) const noexcept override {
+                    return key == kTraceParentHeader ? nostd::string_view(traceparent_)
+                                                     : nostd::string_view{};
+                }
+
+                void Set(nostd::string_view key, nostd::string_view value) noexcept override {
+                    if (key == kTraceParentHeader) traceparent_.assign(value.data(), value.size());
+                }
+
+                const std::string& TraceParent() const { return traceparent_; }
+
+            private:
+                static constexpr const char* kTraceParentHeader = "traceparent";
+                std::string traceparent_;
+        };
+
+        class OtelHttpTracer final : public HttpTracer {
+            public:
+                explicit OtelHttpTracer(const std::shared_ptr<trace_sdk::TracerProvider>& provider)
+                    : tracer_(provider->GetTracer(kMeterName, kMeterVersion)) {}
+
+                ServerSpan StartServerSpan(const std::string& method, const std::string& route,
+                                           const std::string& incoming_traceparent) override {
+                    trace_api::propagation::HttpTraceContext propagator;
+                    opentelemetry::context::Context empty;
+                    const TraceParentCarrier incoming(incoming_traceparent);
+                    // Si el encabezado falta o es inválido, el contexto queda sin padre y el
+                    // span empieza una traza nueva.
+                    trace_api::StartSpanOptions options;
+                    options.kind = trace_api::SpanKind::kServer;
+                    options.parent = propagator.Extract(incoming, empty);
+
+                    const std::string name = method + " " + route;
+                    auto span = tracer_->StartSpan(name, {
+                        {"http.request.method", nostd::string_view(method.data(), method.size())},
+                        {"http.route", nostd::string_view(route.data(), route.size())},
+                    }, options);
+
+                    TraceParentCarrier outgoing;
+                    auto with_span = trace_api::SetSpan(empty, span);
+                    propagator.Inject(outgoing, with_span);
+
+                    return ServerSpan{outgoing.TraceParent(), [span](int status_code) {
+                        span->SetAttribute("http.response.status_code",
+                                           static_cast<std::int64_t>(status_code));
+                        if (status_code >= 500) {
+                            span->SetStatus(trace_api::StatusCode::kError);
+                        }
+                        span->End();
+                    }};
+                }
+
+            private:
+                nostd::shared_ptr<trace_api::Tracer> tracer_;
+        };
+
+        std::shared_ptr<trace_sdk::TracerProvider> StartTraces(const Config& config) {
+            std::vector<std::unique_ptr<trace_sdk::SpanProcessor>> processors;
+            for (const auto& url : ExportURLs(config, &TracesURL)) {
+                otlp::OtlpHttpExporterOptions exporter_options;
+                exporter_options.url = url;
+                exporter_options.timeout = std::chrono::milliseconds(500);
+
+                // Los spans se juntan y se envían en lote cada segundo, fuera del hilo de la
+                // petición. Si la cola se llena (carga extrema), se descartan spans, no peticiones.
+                trace_sdk::BatchSpanProcessorOptions batch_options;
+                batch_options.max_queue_size = 8192;
+                batch_options.schedule_delay_millis = std::chrono::milliseconds(1000);
+                processors.push_back(trace_sdk::BatchSpanProcessorFactory::Create(
+                    otlp::OtlpHttpExporterFactory::Create(exporter_options), batch_options));
+            }
+
+            std::shared_ptr<trace_sdk::Sampler> ratio =
+                trace_sdk::TraceIdRatioBasedSamplerFactory::Create(config.trace_sample_ratio);
+            auto sampler = trace_sdk::ParentBasedSamplerFactory::Create(ratio);
+            auto provider = trace_sdk::TracerProviderFactory::Create(
+                std::move(processors), MakeResource(config), std::move(sampler));
+            return std::shared_ptr<trace_sdk::TracerProvider>(std::move(provider));
+        }
+
+        std::shared_ptr<metrics_sdk::MeterProvider> StartMetrics(const Config& config) {
             auto views = std::make_unique<metrics_sdk::ViewRegistry>();
             auto histogram_config = std::make_shared<metrics_sdk::HistogramAggregationConfig>();
             // Se conservan los límites de la V1 (25 ms - 1 s) para que los paneles y las
@@ -93,8 +211,9 @@ namespace tecflix::telemetry {
                     metrics_sdk::AggregationType::kHistogram, histogram_config)
             );
 
-            auto context = metrics_sdk::MeterContextFactory::Create(std::move(views), resource);
-            const auto add_reader = [&context](const std::string& url) {
+            auto context = metrics_sdk::MeterContextFactory::Create(std::move(views),
+                                                                    MakeResource(config));
+            for (const auto& url : ExportURLs(config, &MetricsURL)) {
                 otlp::OtlpHttpMetricExporterOptions exporter_options;
                 exporter_options.url = url;
                 exporter_options.timeout = std::chrono::milliseconds(500);
@@ -105,12 +224,6 @@ namespace tecflix::telemetry {
                 reader_options.export_timeout_millis = std::chrono::milliseconds(500);
                 context->AddMetricReader(metrics_sdk::PeriodicExportingMetricReaderFactory::Create(
                     std::move(exporter), reader_options));
-            };
-            const auto primary = MetricsURL(config);
-            add_reader(primary);
-            if (!config.secondary_otlp_endpoint.empty()) {
-                const auto secondary = MetricsURL(config.secondary_otlp_endpoint);
-                if (secondary != primary) add_reader(secondary);
             }
 
             auto provider = metrics_sdk::MeterProviderFactory::Create(std::move(context));
@@ -118,15 +231,25 @@ namespace tecflix::telemetry {
         }
     }   // namespace
 
-    // El contenido oculto. El provider se crea primero y se destruye último
+    // El contenido oculto. Los providers se crean primero y se destruyen últimos.
     struct Telemetry::Impl {
-        explicit Impl(const Config& config) : provider(StartMetrics(config)), http(provider) {}
-        std::shared_ptr<metrics_sdk::MeterProvider> provider;
+        explicit Impl(const Config& config)
+            : meter_provider(StartMetrics(config)), tracer_provider(StartTraces(config)),
+              http(meter_provider), traces(tracer_provider) {}
+        std::shared_ptr<metrics_sdk::MeterProvider> meter_provider;
+        std::shared_ptr<trace_sdk::TracerProvider> tracer_provider;
         OtelHttpMetrics http;
+        OtelHttpTracer traces;
     };
 
     Telemetry::Telemetry(const Config& config) : impl_(std::make_unique<Impl>(config)) {}
     Telemetry::~Telemetry() = default;  // aquí `Impl` ya está completo, por eso va en el .cpp
     HttpMetrics& Telemetry::Http() { return impl_->http; }
-    bool Telemetry::ForceFlush() { return impl_->provider->ForceFlush(); }
+    HttpTracer& Telemetry::Traces() { return impl_->traces; }
+    bool Telemetry::ForceFlush() {
+        // Se intentan las dos aunque una falle.
+        const bool metrics_sent = impl_->meter_provider->ForceFlush();
+        const bool traces_sent = impl_->tracer_provider->ForceFlush();
+        return metrics_sent && traces_sent;
+    }
 }   // namespace tecflix::telemetry
