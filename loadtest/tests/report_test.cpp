@@ -23,6 +23,15 @@ void Check(bool condition, const char* description) {
     }
 }
 
+void CheckCsvContains(const std::string& csv, const std::string& expected,
+                      const char* description) {
+    if (csv.find(expected) == std::string::npos) {
+        ++failures;
+        std::cerr << "FALLO: " << description << "\n  esperado: " << expected
+                  << "\n  recibido: " << csv;
+    }
+}
+
 void CheckThrowsMessage(const std::function<void()>& action,
                         const std::string& expected,
                         const char* description) {
@@ -66,14 +75,20 @@ void TestSummarizeAggregatesRequestsErrorsLatencyAndRejections() {
     const auto summary = Summarize(stage);
     Check(summary.requests == 3, "suma solicitudes de todas las rutas");
     Check(summary.failures == 2, "suma respuestas no exitosas");
+        Check(summary.successful_requests == 1,
+            "cuenta solo respuestas funcionalmente exitosas");
     Check(summary.rejected_requests == 2, "cuenta rechazos HTTP 429 y 503");
     Check(summary.requests_per_second == 1.5, "calcula throughput con tiempo real");
+        Check(summary.successful_requests_per_second == 0.5,
+            "calcula throughput de respuestas exitosas");
     Check(summary.failure_percent > 66.6 && summary.failure_percent < 66.7,
           "calcula porcentaje de fallos");
     Check(summary.p50_milliseconds == 16.384,
           "combina histogramas para el p50 global");
     Check(summary.p95_milliseconds == 32.768,
           "combina histogramas para el p95 global");
+        Check(summary.p99_milliseconds == 32.768,
+            "combina histogramas para el p99 global");
 }
 
 void TestWritesValidJsonAndCsvComparisonReports() {
@@ -116,6 +131,12 @@ void TestWritesValidJsonAndCsvComparisonReports() {
         Check(report.at("stages").at(0).at("single").at("summary")
                   .at("requests") == 2,
               "incluye el resumen por topología");
+        Check(report.at("stages").at(0).at("single").at("summary")
+                  .at("successful_requests_per_second") == 1.0,
+              "JSON incluye throughput de respuestas exitosas");
+        Check(report.at("stages").at(0).at("single").at("summary")
+                  .at("p99_ms") == 16.384,
+              "JSON incluye p99 de latencia");
         Check(report.at("first_observed_failure").at("dual")
                   .at("rejected_429_503") == 1,
               "expone el primer rechazo de la topología dual");
@@ -133,7 +154,10 @@ void TestWritesValidJsonAndCsvComparisonReports() {
         Check(csv.find("\"provisional, solo valida la herramienta\"") !=
                   std::string::npos,
               "CSV escribe la etiqueta provisional como campo correctamente escapado");
-        Check(csv.find("5,2,2,0,1,0,1") != std::string::npos,
+          CheckCsvContains(csv,
+              "5,2,2,0,1,2,1,0,1,1.0000,2.0000,1.0000,1.0000,"
+              "0.0000,50.0000,1.0240,1.0240,16.3840,16.3840,"
+              "16.3840,16.3840,0.0000,0.0000,100.0000,0.0000",
               "incluye resultados pareados en CSV");
     } catch (const std::exception& error) {
         Check(false, error.what());
@@ -215,9 +239,10 @@ void TestZeroBaselineWritesEmptyPercentageChanges() {
     std::ifstream csv_file(directory / "comparison.csv");
     const std::string csv((std::istreambuf_iterator<char>(csv_file)),
                           std::istreambuf_iterator<char>());
-    Check(csv.find(
-              "1,0,2,0,0,0,0,0.0000,2.0000,0.0000,0.0000,0.0000,"
-              "1.0240,0.0000,16.3840,,") != std::string::npos,
+    CheckCsvContains(csv,
+              "1,0,2,0,0,0,2,0,0,0.0000,2.0000,0.0000,2.0000,"
+              "0.0000,0.0000,0.0000,1.0240,0.0000,16.3840,0.0000,"
+              "16.3840,,,,",
           "CSV conserva resultados cuando la topología baseline no tuvo carga");
 
     std::error_code error;

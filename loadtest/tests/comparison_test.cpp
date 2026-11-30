@@ -101,14 +101,21 @@ void TestSummaryIncludesThroughputLatencyAndRejections() {
     const auto summary = tecflix::loadtest::Summarize(MakeStage(10, true));
     Check(summary.requests == 3, "cuenta solicitudes");
     Check(summary.failures == 1, "cuenta HTTP no exitosos");
+        Check(summary.successful_requests == 2,
+            "cuenta respuestas funcionalmente exitosas");
     Check(summary.rejected_requests == 1, "identifica respuestas 503");
     Check(summary.requests_per_second == 0.1, "calcula throughput con duración real");
+        Check(summary.successful_requests_per_second > 0.0666 &&
+              summary.successful_requests_per_second < 0.0667,
+            "calcula throughput de respuestas válidas");
     Check(summary.failure_percent > 33.3 && summary.failure_percent < 33.4,
           "calcula proporción de fallas");
     Check(summary.p50_milliseconds == 16.384,
           "calcula p50 global combinando histograma de rutas");
     Check(summary.p95_milliseconds == 131.072,
           "calcula p95 global combinando histograma de rutas");
+        Check(summary.p99_milliseconds == 131.072,
+            "calcula p99 global combinando histograma de rutas");
 }
 
 void TestWritesPairedJsonAndCsvReports() {
@@ -144,6 +151,12 @@ void TestWritesPairedJsonAndCsvReports() {
         Check(json.at("stages").at(0).at("dual").at("summary")
                   .at("rejected_requests") == 1,
               "separa las métricas de topología dual");
+        Check(json.at("stages").at(0).at("dual").at("summary")
+                  .at("successful_requests_per_second") > 0.0666,
+              "JSON incluye throughput exitoso por topología");
+        Check(json.at("stages").at(0).at("dual").at("summary")
+                  .at("p99_ms") == 131.072,
+              "JSON incluye p99 por topología");
         Check(json.at("interpretation").at("rejection_status_codes").size() == 2,
               "documenta los status de rechazo observados");
 
@@ -152,7 +165,11 @@ void TestWritesPairedJsonAndCsvReports() {
                         std::istreambuf_iterator<char>());
           Check(csv.find("comparison_status,vus,single_requests,dual_requests") == 0,
               "CSV incluye métricas pareadas en encabezados consistentes");
-        Check(csv.find("5,2,3,0,1,0,1") != std::string::npos,
+          Check(csv.find(
+                "5,2,3,0,1,2,2,0,1,0.0667,0.1000,0.0667,0.0667,"
+                "0.0000,33.3333,1.0240,16.3840,16.3840,131.0720,"
+                "16.3840,131.0720,700.0000,700.0000,50.0000,0.0000") !=
+                std::string::npos,
               "CSV empareja resultados de topologías single y dual");
         Check(json.at("targets").at("single").at("users") ==
                   "http://127.0.0.1:8081",

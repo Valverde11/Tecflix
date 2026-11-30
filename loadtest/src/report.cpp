@@ -32,6 +32,7 @@ Json SummarizeRoutes(const std::map<std::string, RouteMetrics>& routes) {
             {"status_codes", std::move(status_codes)},
             {"p50_ms", metrics.latency.PercentileMilliseconds(0.50)},
             {"p95_ms", metrics.latency.PercentileMilliseconds(0.95)},
+            {"p99_ms", metrics.latency.PercentileMilliseconds(0.99)},
         };
     }
     return output;
@@ -71,11 +72,15 @@ Json StageToJson(const StageResult& stage) {
         {"summary",
          {{"requests", summary.requests},
           {"failures", summary.failures},
+          {"successful_requests", summary.successful_requests},
           {"rejected_requests", summary.rejected_requests},
           {"requests_per_second", summary.requests_per_second},
+          {"successful_requests_per_second",
+           summary.successful_requests_per_second},
           {"failure_percent", summary.failure_percent},
           {"p50_ms", summary.p50_milliseconds},
-          {"p95_ms", summary.p95_milliseconds}}},
+          {"p95_ms", summary.p95_milliseconds},
+          {"p99_ms", summary.p99_milliseconds}}},
         {"routes", SummarizeRoutes(stage.routes)},
     };
 }
@@ -89,11 +94,15 @@ std::string CsvNumber(double value) {
 std::string BuildCsv(const std::vector<PairedStageResult>& results) {
     std::ostringstream output;
     output << "comparison_status,vus,single_requests,dual_requests,"
-              "single_failures,dual_failures,"
-              "single_rejected,dual_rejected,single_requests_per_second,"
-              "dual_requests_per_second,single_failure_percent,"
+              "single_failures,dual_failures,single_successful_requests,"
+              "dual_successful_requests,single_rejected,dual_rejected,"
+              "single_requests_per_second,dual_requests_per_second,"
+              "single_successful_requests_per_second,"
+              "dual_successful_requests_per_second,single_failure_percent,"
               "dual_failure_percent,single_p50_ms,dual_p50_ms,single_p95_ms,"
-              "dual_p95_ms,p95_change_percent,throughput_change_percent\n";
+              "dual_p95_ms,single_p99_ms,dual_p99_ms,p95_change_percent,"
+              "p99_change_percent,throughput_change_percent,"
+              "successful_throughput_change_percent\n";
     for (const auto& pair : results) {
         const auto single = Summarize(pair.single);
         const auto dual = Summarize(pair.dual);
@@ -103,19 +112,27 @@ std::string BuildCsv(const std::vector<PairedStageResult>& results) {
         };
          output << '"' << kComparisonStatus << "\"," << pair.virtual_users
              << ',' << single.requests << ','
-               << dual.requests << ',' << single.failures << ','
-               << dual.failures << ',' << single.rejected_requests << ','
-               << dual.rejected_requests << ','
+                             << dual.requests << ',' << single.failures << ','
+                             << dual.failures << ',' << single.successful_requests << ','
+                             << dual.successful_requests << ','
+                             << single.rejected_requests << ',' << dual.rejected_requests << ','
                << CsvNumber(single.requests_per_second) << ','
                << CsvNumber(dual.requests_per_second) << ','
+                             << CsvNumber(single.successful_requests_per_second) << ','
+                             << CsvNumber(dual.successful_requests_per_second) << ','
                << CsvNumber(single.failure_percent) << ','
                << CsvNumber(dual.failure_percent) << ','
                << CsvNumber(single.p50_milliseconds) << ','
                << CsvNumber(dual.p50_milliseconds) << ','
                << CsvNumber(single.p95_milliseconds) << ','
                << CsvNumber(dual.p95_milliseconds) << ','
+               << CsvNumber(single.p99_milliseconds) << ','
+               << CsvNumber(dual.p99_milliseconds) << ','
                << change(single.p95_milliseconds, dual.p95_milliseconds) << ','
-               << change(single.requests_per_second, dual.requests_per_second)
+               << change(single.p99_milliseconds, dual.p99_milliseconds) << ','
+               << change(single.requests_per_second, dual.requests_per_second) << ','
+               << change(single.successful_requests_per_second,
+                         dual.successful_requests_per_second)
                << '\n';
     }
     return output.str();
@@ -183,6 +200,7 @@ TopologySummary Summarize(const StageResult& stage) {
             }
         }
     }
+    result.successful_requests = result.requests - result.failures;
 
     const double safe_elapsed = stage.elapsed_seconds > 0.0
                                     ? stage.elapsed_seconds
@@ -190,6 +208,8 @@ TopologySummary Summarize(const StageResult& stage) {
     if (safe_elapsed > 0.0) {
         result.requests_per_second =
             static_cast<double>(result.requests) / safe_elapsed;
+        result.successful_requests_per_second =
+            static_cast<double>(result.successful_requests) / safe_elapsed;
     }
     if (result.requests != 0) {
         result.failure_percent = static_cast<double>(result.failures) * 100.0 /
@@ -198,6 +218,7 @@ TopologySummary Summarize(const StageResult& stage) {
 
     result.p50_milliseconds = combined_latency.PercentileMilliseconds(0.50);
     result.p95_milliseconds = combined_latency.PercentileMilliseconds(0.95);
+    result.p99_milliseconds = combined_latency.PercentileMilliseconds(0.99);
     return result;
 }
 
@@ -229,9 +250,14 @@ void WriteComparisonReport(const std::filesystem::path& output_directory,
             {"change_percent",
              {{"p95", PercentChange(single_summary.p95_milliseconds,
                                      dual_summary.p95_milliseconds)},
+              {"p99", PercentChange(single_summary.p99_milliseconds,
+                                     dual_summary.p99_milliseconds)},
               {"requests_per_second",
                PercentChange(single_summary.requests_per_second,
                              dual_summary.requests_per_second)},
+              {"successful_requests_per_second",
+               PercentChange(single_summary.successful_requests_per_second,
+                             dual_summary.successful_requests_per_second)},
               {"failure_rate",
                dual_summary.failure_percent - single_summary.failure_percent}}},
         });

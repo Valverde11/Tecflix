@@ -173,14 +173,14 @@ void TestProfilesAndBoundaries() {
     settings.max_virtual_users = 20;
     settings.stage_duration = std::chrono::seconds(30);
     const auto stages = BuildStages(settings);
-    Check(stages.size() == 4, "capacidad elimina niveles duplicados");
-    Check(stages[0].virtual_users == 1 && stages[3].virtual_users == 20,
+    Check(stages.size() == 3, "capacidad elimina niveles duplicados");
+    Check(stages[0].virtual_users == 1 && stages[2].virtual_users == 20,
           "capacidad comienza en uno y alcanza el máximo configurado");
 
     settings.max_virtual_users = 200;
     const auto read_only_capacity = BuildStages(settings);
     const std::vector<std::uint32_t> expected_read_only_levels = {
-        1, 5, 10, 20, 40, 80, 120, 160, 200};
+        1, 8, 32, 64, 128, 160, 200};
     Check(read_only_capacity.size() == expected_read_only_levels.size(),
           "capacity genera niveles read-only hasta 200 VUs");
     for (std::size_t index = 0;
@@ -193,11 +193,18 @@ void TestProfilesAndBoundaries() {
     }
 
     settings.scenario = Scenario::login;
-    settings.max_virtual_users = 50;
+    settings.max_virtual_users = 128;
     const auto login_capacity = BuildStages(settings);
-    Check(login_capacity.size() == 6 &&
-              login_capacity.back().virtual_users == 50,
-          "capacity limita login a 50 VUs");
+    const std::vector<std::uint32_t> expected_login_levels = {1, 8, 32, 64, 128};
+    Check(login_capacity.size() == expected_login_levels.size() &&
+              login_capacity.back().virtual_users == 128,
+          "capacity genera la rampa de login hasta 128 VUs");
+    for (std::size_t index = 0;
+         index < login_capacity.size() && index < expected_login_levels.size();
+         ++index) {
+        Check(login_capacity[index].virtual_users == expected_login_levels[index],
+              "capacity respeta los niveles progresivos de login");
+    }
 
     settings.profile = Profile::fixed;
     settings.scenario = Scenario::read_only_journey;
@@ -205,8 +212,8 @@ void TestProfilesAndBoundaries() {
     CheckThrows([&] { BuildStages(settings); }, "limita concurrencia a 200 VUs");
 
     settings.scenario = Scenario::login;
-    settings.max_virtual_users = 51;
-    CheckThrows([&] { BuildStages(settings); }, "limita login a 50 VUs");
+    settings.max_virtual_users = 129;
+    CheckThrows([&] { BuildStages(settings); }, "limita login a 128 VUs");
 
     settings.max_virtual_users = 10;
     settings.stage_duration = std::chrono::seconds(301);
