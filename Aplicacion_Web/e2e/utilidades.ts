@@ -18,7 +18,7 @@ const VIDEO_FILE = process.env.E2E_VIDEO_FILE;
 export const PLAYBACK_TIMEOUT_MS = USES_REAL_VIDEO_APIS ? 120_000 : 10_000;
 // Registrarse calcula dos hashes PBKDF2 (crear y entrar): ~1 s cada uno en Release, hasta
 // ~12 s en Debug con la máquina ocupada.
-const AUTH_TIMEOUT_MS = 60_000;
+export const AUTH_TIMEOUT_MS = 60_000;
 // HTMLMediaElement.HAVE_CURRENT_DATA: ya hay un cuadro decodificado para mostrar.
 const HAVE_CURRENT_DATA = 2;
 const VIDEO_ID_BYTES = 16;
