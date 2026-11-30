@@ -12,30 +12,31 @@ const NO_ACCESS_MESSAGE = 'Este video no existe o no tienes acceso a él';
 /**
  * Otra persona en su propio navegador (contexto aparte: otra sesión, otro sessionStorage).
  * `baseURL` se pasa explícito porque un contexto nuevo no hereda las opciones de `use`.
+ * El escenario recibe los títulos que la API de metadata le mandó en su primera lista.
  */
 async function withOtherUser(
   browser: Browser,
   baseURL: string | undefined,
-  scenario: (page: Page) => Promise<void>,
+  scenario: (page: Page, listedTitles: readonly string[]) => Promise<void>,
 ): Promise<void> {
   const context = await browser.newContext({ baseURL });
   try {
     const page = await context.newPage();
+    // Se espera desde antes de registrarse: sin sesión no se pide ninguna lista, así que la
+    // primera respuesta es la de esta persona. Recargar para pedirla otra vez fallaba a veces:
+    // atrapaba la respuesta anterior y el navegador descartaba su cuerpo al navegar.
+    const firstList = page.waitForResponse(
+      (candidate) => new URL(candidate.url()).pathname === '/api/metadata/videos' && candidate.ok(),
+    );
     await register(page, uniqueUsername('otro'));
-    await scenario(page);
+    const body = (await (await firstList).json()) as { items: { title: string }[] };
+    await scenario(
+      page,
+      body.items.map((item) => item.title),
+    );
   } finally {
     await context.close();
   }
-}
-
-/** Recarga la lista y devuelve los títulos que mandó la API de metadata. */
-async function listedTitles(page: Page): Promise<string[]> {
-  const response = page.waitForResponse(
-    (candidate) => new URL(candidate.url()).pathname === '/api/metadata/videos' && candidate.ok(),
-  );
-  await page.reload();
-  const body = (await (await response).json()) as { items: { title: string }[] };
-  return body.items.map((item) => item.title);
 }
 
 /**
@@ -51,8 +52,8 @@ test.describe('privacidad', () => {
     await register(page, uniqueUsername('duena'));
     const videoPath = await uploadVideo(page, title, 'private');
 
-    await withOtherUser(browser, baseURL, async (other) => {
-      expect(await listedTitles(other)).not.toContain(title);
+    await withOtherUser(browser, baseURL, async (other, listedTitles) => {
+      expect(listedTitles).not.toContain(title);
       await expect(other.getByRole('link', { name: title, exact: true })).toHaveCount(0);
 
       // Ni siquiera con el enlace directo.
@@ -74,8 +75,8 @@ test.describe('privacidad', () => {
     // El cambio con el botón lo prueba recorrido-completo.spec.ts.
     await uploadVideo(page, title, 'public');
 
-    await withOtherUser(browser, baseURL, async (other) => {
-      expect(await listedTitles(other)).toContain(title);
+    await withOtherUser(browser, baseURL, async (other, listedTitles) => {
+      expect(listedTitles).toContain(title);
       await other.getByRole('link', { name: title, exact: true }).click();
       await expect(other.getByRole('heading', { name: title })).toBeVisible();
       await expectPlayback(other, title);
