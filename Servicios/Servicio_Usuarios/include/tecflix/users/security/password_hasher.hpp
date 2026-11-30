@@ -19,6 +19,7 @@ class PasswordHasher {
   using Hash = std::array<std::uint8_t, UserRecord::kPasswordHashSize>;
   using Salt = std::array<std::uint8_t, UserRecord::kSaltSize>;
 
+  // Lo que se guarda de una contraseña: su hash y la sal aleatoria con que se calculó.
   struct Credentials {
     Hash hash;
     Salt salt;

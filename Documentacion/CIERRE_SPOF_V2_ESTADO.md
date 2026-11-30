@@ -9,7 +9,7 @@ Rama `V2_Single_Point_Failure`. [GitHub Actions V2 #7](https://github.com/Valver
 | Streaming en dos nodos | PENDIENTE | Recuperación de proceso dentro de Ubuntu está documentada. NFS no pasó aún prueba positiva de identidad y locking bidireccional; no hay fencing ante partición. No habilitar escrituras en dos instancias. [Evidencia](EVIDENCIA_USUARIOS_Y_STREAMING_HA.md) |
 | Entrada y SPOF físico | PENDIENTE | Mac y VM comparten energía/hipervisor; falta host independiente, segundo proxy con endpoint estable/VIP o balanceador externo, almacenamiento replicado y observador externo. [Matriz y aceptación](MATRIZ_SPOF_FISICOS.md) |
 | Cinco oportunidades de rendimiento | PARCIAL | Se documentan cinco índices y un benchmark HTTP sintético; el dashboard V1 no desglosa consultas/índices y no se midieron CPU/RSS en esas ventanas. No atribuir a Grafana mejoras por índice. [Resultados y límites](RENDIMIENTO_5_MEJORAS.md) |
-| Entrega Linux ARM64 | PARCIAL | Actions publicó un paquete en evidencia histórica. La VM reportó dependencias runtime faltantes para Metadata (`libmongoc`, `libbson`, `libutf8proc`); falta instalar/verificar el mecanismo de dependencias en el target ARM64. [Uso](README_BINARIOS_LINUX_ARM64.md) |
+| Entrega Linux ARM64 | PARCIAL | Actions publicó un paquete en evidencia histórica. La VM reportó dependencias runtime faltantes para Metadata (`libmongoc`, `libbson`, `libutf8proc`); falta instalar/verificar el mecanismo de dependencias en el target ARM64. [Uso](README_BINARIOS_LINUX.md) |
 
 ## Diagnóstico local de este ciclo
 

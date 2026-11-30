@@ -1,3 +1,5 @@
+// Punto de entrada de tecflix-loadtest: lee la configuración, corre la comparación
+// single contra dual y escribe el reporte. Uso: tecflix-loadtest --help.
 #include "tecflix/loadtest/comparison.hpp"
 #include "tecflix/loadtest/cli.hpp"
 #include "tecflix/loadtest/config.hpp"

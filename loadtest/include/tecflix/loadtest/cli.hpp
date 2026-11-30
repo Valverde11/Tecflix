@@ -9,8 +9,11 @@
 #include <string>
 #include <vector>
 
+// Línea de comandos de tecflix-loadtest (ver CommandLineUsage o --help).
 namespace tecflix::loadtest {
 
+// Opciones ya interpretadas. Los *_set indican si el valor vino explícito, porque cada
+// perfil tiene sus propios valores por defecto.
 struct CommandLineArguments {
     std::string single_users_url;
     std::string single_metadata_url;
@@ -37,6 +40,10 @@ struct CommandLineArguments {
 };
 
 const char* CommandLineUsage() noexcept;
+// Lee los argumentos; lo que falta se toma de `environment` (variables LOADTEST_*), y las
+// credenciales (LOADTEST_USERNAME y LOADTEST_PASSWORD) solo del entorno, para que no queden
+// en el historial de la terminal.
+// Lanza std::invalid_argument con un mensaje en español si algo no es válido.
 CommandLineArguments ParseCommandLine(
     const std::vector<std::string>& arguments,
     const std::map<std::string, std::string>& environment);

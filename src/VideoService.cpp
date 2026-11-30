@@ -1,3 +1,4 @@
+// Implementación de VideoService (ver la descripción en tecflix/VideoService.h).
 #include "tecflix/VideoService.h"
 #include "shared/observability/http_metrics.hpp"
 
@@ -49,7 +50,7 @@ std::string make_video_id() {
     return id;
 }
 
-}
+}  // namespace
 
 VideoService::VideoService(std::filesystem::path storage_directory,
                            std::size_t worker_count,
@@ -68,15 +69,15 @@ VideoService::VideoService(std::filesystem::path storage_directory,
       validator_(validator) {
     std::vector<std::string> resume_jobs;
     std::vector<std::string> resume_deletions;
-    // Reconcile operations before starting any worker. A repeated operationId
-    // is safe even if users applied the quota and lost its HTTP response.
+    // Recuperación: se reconcilia lo que quedó en disco antes de arrancar los trabajadores.
+    // Repetir un operationId es seguro aunque users ya hubiera aplicado la cuota y se
+    // perdiera la respuesta HTTP.
     for (auto record : record_store_.LoadAll()) {
         if (!quota_client_ && record.quota_state != "not_requested") {
             throw std::runtime_error("Quota records exist: configure the quota client before startup");
         }
         if (record.status == "deleting") {
-            // Do not resurrect videos whose deletion was durably requested.
-            // The corresponding quota release may still need a retry.
+            // Un borrado ya anotado no se deshace; quizá falte devolver su cuota.
             resume_deletions.push_back(record.video_id);
             records_.emplace(record.video_id, std::move(record));
             continue;
@@ -94,7 +95,7 @@ VideoService::VideoService(std::filesystem::path storage_directory,
                 record.status = "failed";
                 record_store_.Save(record);
             }
-            // uncertain remains pending on disk; no processing is allowed.
+            // Si sigue en duda queda "pending" en disco y no se transcodifica todavía.
         }
         if (quota_client_ && record.quota_state == "applied" &&
             (record.status == "queued" || record.status == "processing") &&
@@ -105,12 +106,12 @@ VideoService::VideoService(std::filesystem::path storage_directory,
         } else {
             if (record.status == "queued" || record.status == "processing" ||
                 (record.status == "ready" && !std::filesystem::exists(playlist))) {
-                // Existing uncharged uploads retain the old fail-on-restart policy.
-                // Quota-charged uploads without a source must release the charge.
+                // Un trabajo a medias no se puede retomar: queda failed. Si ya se había
+                // cobrado la cuota, hay que devolverla.
                 if (quota_client_ && record.quota_state == "applied") {
                     record.quota_state = "release_pending";
                 }
-                // Pending uploads remain recoverable on the next startup.
+                // Una reserva aún en duda se conserva para el siguiente reintento.
                 if (record.quota_state != "pending") record.status = "failed";
                 record_store_.Save(record);
             }
@@ -125,7 +126,7 @@ VideoService::VideoService(std::filesystem::path storage_directory,
              JobStatus::queued : JobStatus::failed);
         records_.emplace(record.video_id, std::move(record));
     }
-    // Release unfinished charged jobs, and retry incomplete releases.
+    // Devuelve la cuota de los trabajos cobrados que no terminaron.
     if (quota_client_) {
         std::vector<std::string> release_ids;
         for (const auto& entry : records_) {
@@ -133,14 +134,14 @@ VideoService::VideoService(std::filesystem::path storage_directory,
         }
         for (const auto& id : release_ids) release_quota(id);
     }
-    // Finish previous DELETE operations before any worker can start.
+    // Termina los DELETE que quedaron a medias antes de arrancar los trabajadores.
     for (const auto& id : resume_deletions) {
         try { finalize_deletion(id); } catch (const std::exception&) {
-            // Keep durable tombstone; the owner can retry DELETE later.
+            // El borrado sigue anotado en disco; el hilo de reintentos lo termina.
         }
     }
-    // Fill the queue before creating worker threads: constructor failures must
-    // never leave joinable threads behind (std::terminate).
+    // La cola se llena antes de crear hilos: si el constructor lanza una excepción no
+    // deben quedar hilos sin unir (eso terminaría el programa con std::terminate).
     for (const auto& id : resume_jobs) {
         if (!enqueue(id)) throw std::runtime_error("Unable to queue recovered upload");
     }
@@ -148,7 +149,7 @@ VideoService::VideoService(std::filesystem::path storage_directory,
     for (std::size_t i = 0; i < worker_count; ++i) {
         workers_.emplace_back([this] { worker_loop(); });
     }
-    // Revisit durable uncertain operations while the service remains running.
+    // Reintenta periódicamente las operaciones de cuota que quedaron en duda.
     if (quota_client_) retry_thread_ = std::thread([this] { retry_loop(); });
 }
 
@@ -287,7 +288,7 @@ std::optional<tecflix::auth::JwtClaims> VideoService::authenticate(
 bool VideoService::authorize_video(const httplib::Request& request,
                                    httplib::Response& response,
                                    const std::string& video_id) const {
-    // Check that this ID exists locally, but never hold the mutex across an HTTP call.
+    // El video debe existir aquí. El mutex se suelta antes de cualquier llamada HTTP.
     std::uint64_t owner_id = 0;
     {
         std::lock_guard<std::mutex> lock(status_mutex_);
@@ -299,8 +300,8 @@ bool VideoService::authorize_video(const httplib::Request& request,
         owner_id = owner->second;
     }
 
-    // Reject malformed/expired credentials even for public videos. Anonymous access
-    // is supported only when no Authorization header is present.
+    // Un token inválido o vencido se rechaza aunque el video sea público. El acceso
+    // anónimo solo vale si no se manda el encabezado Authorization.
     std::optional<tecflix::auth::JwtClaims> claims;
     if (request.has_header("Authorization")) {
         claims = authenticate(request, response);
@@ -308,16 +309,15 @@ bool VideoService::authorize_video(const httplib::Request& request,
     }
 
     if (metadata_host_.empty() || metadata_port_ == 0) {
-        // Legacy owner-only mode for deployments/tests without metadata integration.
+        // Modo sin metadata (pruebas o despliegues viejos): solo el dueño ve su video.
         if (!claims) return error(response, 401, "invalid_token"), false;
         if (claims->user_id != owner_id) return error(response, 403, "forbidden"), false;
         return true;
     }
 
-    // Metadata is the authority for public/private visibility. Never infer
-    // public access from the route or from anything supplied by the browser.
-    // A recent answer for this video (see remember_visibility) avoids one HTTP call
-    // per request: a player asks for the status, the playlist and every segment.
+    // Metadata es quien decide si un video es público o privado; nunca se deduce de la
+    // ruta ni de algo que mande el navegador. Una respuesta reciente (remember_visibility)
+    // evita una llamada por petición: el reproductor pide estado, playlist y cada segmento.
     std::optional<bool> is_public = cached_visibility(video_id);
     if (!is_public) {
         httplib::Client metadata(metadata_host_, metadata_port_);
@@ -359,9 +359,9 @@ bool VideoService::authorize_video(const httplib::Request& request,
         remember_visibility(video_id, *is_public);
     }
 
-    // Same decision whether the visibility came from metadata or from the cache:
-    // a private video is only readable by its owner (metadata answers 404 to anyone
-    // else, which also ends here as 403/401).
+    // Misma decisión venga la visibilidad de metadata o del caché: un video privado solo
+    // lo ve su dueño (a cualquier otro metadata le responde 404, que también termina en
+    // 403/401).
     if (*is_public) return true;
     if (claims && claims->user_id == owner_id) return true;
     return error(response, claims ? 403 : 401, "video_access_denied"), false;
@@ -379,8 +379,8 @@ std::optional<bool> VideoService::cached_visibility(const std::string& video_id)
     return found->second.is_public;
 }
 
-// Only called after metadata answered 200 with a matching owner. Trade-off: a video
-// switched from public to private keeps being served for at most metadata_cache_ttl_.
+// Solo se llama si metadata respondió 200 con el dueño correcto. Compromiso aceptado: un
+// video que pasa de público a privado se sigue sirviendo como máximo metadata_cache_ttl_.
 void VideoService::remember_visibility(const std::string& video_id, bool is_public) const {
     if (metadata_cache_ttl_ == std::chrono::milliseconds::zero()) return;
     std::lock_guard<std::mutex> lock(metadata_cache_mutex_);
@@ -413,7 +413,7 @@ void VideoService::set_status(const std::string& video_id, JobStatus status) {
         found->second = std::move(updated);
         statuses_[video_id] = status;
     } catch (const std::exception&) {
-        // Fail closed: never expose HLS when the persistent status is uncertain.
+        // Ante la duda se cierra: sin estado guardado en disco no se sirve el HLS.
         statuses_[video_id] = JobStatus::failed;
     }
 }
@@ -426,7 +426,7 @@ void VideoService::save_record(const UploadRecord& record) {
 
 void VideoService::release_quota(const std::string& video_id) {
     if (!quota_client_) return;
-    // Prevent simultaneous release retries from a worker and recovery thread.
+    // Evita que un trabajador y el hilo de reintentos devuelvan la misma cuota a la vez.
     std::lock_guard<std::mutex> quota_lock(quota_action_mutex_);
     UploadRecord record;
     {
@@ -441,7 +441,7 @@ void VideoService::release_quota(const std::string& video_id) {
         }
         if (record.quota_state != "release_pending") return;
     }
-    // Reserve and release have distinct, deterministic operation identifiers.
+    // Reservar y devolver usan ids de operación distintos y fijos por video.
     const auto result = quota_client_->Apply(record.owner_id,
         "video-" + record.video_id + "-release",
         -static_cast<std::int64_t>(record.size_bytes));
@@ -449,7 +449,7 @@ void VideoService::release_quota(const std::string& video_id) {
         record.quota_state = "released";
         save_record(record);
     }
-    // Any other result stays release_pending for retry on next startup.
+    // Con cualquier otro resultado queda release_pending y se reintenta.
 }
 
 void VideoService::retry_pending_reservation(const std::string& video_id) {
@@ -474,8 +474,8 @@ void VideoService::retry_pending_reservation(const std::string& video_id) {
         auto updated = it->second;
         if (result.outcome == QuotaClient::Outcome::applied) {
             updated.quota_state = "applied";
-            // The original upload remains on disk until the reservation is known.
-            // Without a source, compensate rather than claim a video is ready.
+            // El archivo subido se conserva hasta conocer la reserva. Si ya no está, se
+            // devuelve la cuota en lugar de fingir que el video se puede procesar.
             if (std::filesystem::exists(storage_directory_ / video_id / "source.bin")) {
                 updated.status = "queued";
                 should_enqueue = true;
@@ -484,8 +484,8 @@ void VideoService::retry_pending_reservation(const std::string& video_id) {
                 updated.quota_state = "release_pending";
             }
         } else {
-            // Permanent rejection (quota exceeded, bad request, conflict, etc.).
-            // A rejected reservation must never be retried indefinitely.
+            // Rechazo definitivo (cuota llena, petición inválida, conflicto...): no se
+            // reintenta más.
             updated.quota_state = "denied";
             updated.status = "failed";
         }
@@ -495,7 +495,7 @@ void VideoService::retry_pending_reservation(const std::string& video_id) {
         statuses_[video_id] = should_enqueue ? JobStatus::queued : JobStatus::failed;
     }
     if (should_enqueue && !enqueue(video_id)) {
-        // Queue unavailable: preserve the charged record and refund the quota.
+        // Cola llena: se conserva el registro cobrado y se devuelve la cuota.
         set_status(video_id, JobStatus::failed);
         release_quota(video_id);
     }
@@ -522,12 +522,12 @@ void VideoService::retry_loop() {
         }
         for (const auto& id : pending_reserves) {
             try { retry_pending_reservation(id); } catch (const std::exception&) {
-                // Keep durable pending state; retry after the next interval.
+                // Queda pending en disco; se reintenta en la próxima vuelta.
             }
         }
         for (const auto& id : pending_releases) {
             try { release_quota(id); } catch (const std::exception&) {
-                // Do not forget a release whose outcome is unknown.
+                // Una devolución con resultado desconocido no se olvida.
             }
         }
         for (const auto& id : pending_deletions) {
@@ -535,14 +535,14 @@ void VideoService::retry_loop() {
                 std::lock_guard<std::mutex> lock(deletion_mutex_);
                 finalize_deletion(id);
             } catch (const std::exception&) {
-                // Tombstone remains recoverable.
+                // El borrado sigue anotado; se reintenta en la próxima vuelta.
             }
         }
     }
 }
 
-// The tombstone must already be durable before this method runs. The result
-// remains false if the release is uncertain; nothing is removed from disk.
+// El borrado ya debe estar guardado en disco (status "deleting") antes de llamar aquí.
+// Si la devolución de cuota queda en duda devuelve false y no borra ningún archivo.
 bool VideoService::finalize_deletion(const std::string& video_id) {
     UploadRecord record;
     {
@@ -564,8 +564,8 @@ bool VideoService::finalize_deletion(const std::string& video_id) {
             it->second.quota_state == "release_pending" ||
             it->second.quota_state == "pending") return false;
     }
-    // A released operation is durable before we remove any files. If we crash
-    // during removal, the next restart skips the missing/incomplete directory.
+    // La devolución ya quedó en disco antes de borrar archivos. Si el proceso cae a mitad
+    // del borrado, al reiniciar se ignora la carpeta incompleta.
     std::error_code ec;
     std::filesystem::remove_all(storage_directory_ / video_id, ec);
     if (ec) return false;
@@ -583,7 +583,7 @@ void VideoService::delete_video(const httplib::Request& request,
                                 const std::string& video_id) {
     const auto claims = authenticate(request, response);
     if (!claims) return;
-    // Serialize concurrent DELETE attempts, including quota release/retry.
+    // Un DELETE a la vez, incluida su devolución de cuota.
     std::lock_guard<std::mutex> deletion_lock(deletion_mutex_);
     {
         std::lock_guard<std::mutex> lock(status_mutex_);
@@ -603,7 +603,7 @@ void VideoService::delete_video(const httplib::Request& request,
                 return error(response, 500, "could_not_persist_delete");
             }
             it->second = updated;
-            // No new GET/HLS requests can authorize this video.
+            // Desde aquí ninguna petición GET/HLS nueva puede pedir este video.
             owners_.erase(video_id);
             statuses_.erase(video_id);
         }
@@ -614,7 +614,7 @@ void VideoService::delete_video(const httplib::Request& request,
             return;
         }
     } catch (const std::exception&) {
-        // Recovery will retry the same release operation after restart.
+        // El hilo de reintentos repetirá la misma devolución.
     }
     response.status = 202;
     response.set_content(R"({"status":"deletion_pending"})", "application/json");
@@ -694,8 +694,8 @@ void VideoService::upload(const httplib::Request& request,
             record.quota_operation_id, static_cast<std::int64_t>(received));
         if (result.outcome != QuotaClient::Outcome::applied) {
             if (result.outcome == QuotaClient::Outcome::uncertain) {
-                // Keep source.bin and the pending record. The recovery worker
-                // retries the same operationId while streaming remains online.
+                // Se conservan source.bin y el registro pending: el hilo de reintentos
+                // repite el mismo operationId mientras streaming siga activo.
                 {
                     std::lock_guard<std::mutex> lock(status_mutex_);
                     records_[video_id] = record;
@@ -719,7 +719,7 @@ void VideoService::upload(const httplib::Request& request,
         try {
             record_store_.Save(record);
         } catch (const std::exception&) {
-            // PREPARE remains durable. Replaying the same ID is safe.
+            // El registro pending ya está en disco; repetir el mismo id es seguro.
             return error(response, 503, "quota_persistence_uncertain");
         }
     }
@@ -732,8 +732,10 @@ void VideoService::upload(const httplib::Request& request,
     if (!enqueue(video_id)) {
         if (quota_client_) {
             set_status(video_id, JobStatus::failed);
-            try { release_quota(video_id); } catch (const std::exception&) {}
-            // Preserve the record until release has been confirmed.
+            try { release_quota(video_id); } catch (const std::exception&) {
+                // Queda release_pending: el hilo de reintentos la termina.
+            }
+            // El registro se conserva hasta confirmar la devolución.
         } else {
             {
                 std::lock_guard<std::mutex> lock(status_mutex_);
@@ -759,8 +761,8 @@ void VideoService::stream_segment(const std::filesystem::path& path,
     const auto size = std::filesystem::file_size(path, filesystem_error);
     if (filesystem_error) return error(response, 404, "segment_not_found");
 
-    // Visibility can change from public to private; never persist HLS segments
-    // in shared/browser caches after access has been revoked.
+    // Un video puede pasar de público a privado: que ningún caché (navegador o
+    // intermedio) guarde segmentos a los que ya no se debería tener acceso.
     response.set_header("Cache-Control", "no-store");
     response.set_content_provider(size, "video/mp2t",
         [path](std::size_t offset, std::size_t length, httplib::DataSink& sink) {
@@ -808,10 +810,10 @@ void VideoService::worker_loop() {
         set_status(video_id, success ? JobStatus::ready : JobStatus::failed);
         if (!success && quota_client_) {
             try { release_quota(video_id); } catch (const std::exception&) {
-                // Leave the release_pending journal record for recovery.
+                // Queda release_pending en disco para el hilo de reintentos.
             }
         }
     }
 }
 
-}
+}  // namespace tecflix

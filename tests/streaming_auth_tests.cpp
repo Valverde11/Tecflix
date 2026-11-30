@@ -183,8 +183,8 @@ int main() {
         require(status(owner_segment, "owner segment") == 200 &&
                     owner_segment->body == "fake-ts-content",
                 "Owner can read HLS segment: 200");
-        // Cross-service policy: public media is readable by others/anonymous,
-        // private media only by its owner, including HLS segment URLs.
+        // Regla entre servicios: un video público lo ve cualquiera (también anónimo) y uno
+        // privado solo su dueño, incluidas las URLs de los segmentos HLS.
         std::atomic<bool> public_visibility{true};
         std::atomic<bool> mismatched_owner{false};
         std::atomic<int> bad_metadata{0};
@@ -218,13 +218,13 @@ int main() {
         std::thread metadata_thread([&] { metadata_server.listen_after_bind(); });
         metadata_server.wait_until_ready();
         {
-            // Visibility cache (O4): one metadata call serves the status, playlist and
-            // segments; a change to private applies once the TTL expires.
+            // Caché de visibilidad (O4): una sola llamada a metadata sirve para el estado, la
+            // playlist y los segmentos; el cambio a privado se aplica al vencer el TTL.
             constexpr auto kCacheTtl = 1000ms;
             tecflix::VideoService cached_videos(temp.path / "cached-videos", 1,
                 tecflix::FfmpegTranscoder(fake_ffmpeg.string()), validator, nullptr,
                 "127.0.0.1", metadata_port, kCacheTtl);
-            // Tracing: the span opened for the incoming request travels to metadata.
+            // Trazas: el span de la petición que llega a streaming viaja hasta metadata.
             constexpr const char* kStreamingSpan =
                 "00-4bf92f3577b34da6a3ce929d0e0e4736-b7ad6b7169203331-01";
             cached_videos.EnableMetrics(

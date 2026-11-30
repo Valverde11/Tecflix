@@ -48,6 +48,7 @@ void validate(const UploadRecord& record) {
 }
 
 #ifndef _WIN32
+// Tras un rename, sincronizar la carpeta asegura que el cambio de nombre llegó al disco.
 void sync_directory(const std::filesystem::path& path) {
     const int fd = ::open(path.c_str(), O_RDONLY);
     if (fd == -1) throw std::runtime_error("Cannot open record directory");
@@ -71,8 +72,8 @@ void UploadRecordStore::Save(const UploadRecord& record) const {
         throw std::runtime_error("Video directory missing");
     }
     const auto target = dir / "upload_state.json";
-    // The process creates unique temporary files so concurrent worker updates do not
-    // truncate the target. VideoService serializes updates per video with its mutex.
+    // Cada escritura usa un temporal con nombre único, para que dos hilos no se pisen el
+    // archivo. VideoService ya serializa los cambios de un mismo video con su mutex.
     static std::atomic<std::uint64_t> counter{0};
     const auto temp = dir / ("upload_state.tmp." +
         std::to_string(++counter) + "." +
@@ -117,7 +118,8 @@ std::vector<UploadRecord> UploadRecordStore::LoadAll() const {
         if (!valid_id(id)) continue;
         const auto filename = item.path() / "upload_state.json";
         if (!std::filesystem::exists(filename)) {
-            // An interrupted upload might leave an orphan directory. Never grant it access.
+            // Una subida interrumpida puede dejar una carpeta sin registro: se ignora y
+            // nunca da acceso a nada.
             continue;
         }
         std::ifstream input(filename);

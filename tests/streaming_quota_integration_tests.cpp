@@ -92,7 +92,7 @@ struct FakeUsers {
                     operations[operation] = delta;
                 }
                 if (lose_next_success.exchange(false)) {
-                    // User-service committed but streaming receives HTTP 503.
+                    // Users aplicó la cuota, pero a streaming le llega un HTTP 503.
                     res.status = 503;
                     return;
                 }
@@ -220,7 +220,7 @@ int main() {
                     "Pending quota reconciled and upload processed on restart");
             require(users.usage() == 6000 && users.operation_count() == 2,
                     "Recovery reused operationId without duplicate charge");
-            // Make the next transcode fail: it must release its charged bytes.
+            // La próxima transcodificación falla: debe devolver los bytes cobrados.
             {
                 std::ofstream script(fake_ffmpeg, std::ios::trunc);
                 script << "#!/bin/sh\nexit 1\n";
@@ -246,7 +246,7 @@ int main() {
             require(users.usage() == 6000 && users.operation_count() == 4,
                     "Restart does not repeat committed reserve or release");
         }
-        // Deletion runs against the exact same quota contract as an upload.
+        // El borrado usa exactamente el mismo contrato de cuota que la subida.
         {
             TempDir deletion_temp;
             const auto delete_ffmpeg = deletion_temp.path / "fake_ffmpeg_delete.sh";
@@ -314,8 +314,8 @@ int main() {
                     "Recovery retries same release id, never twice");
             }
         }
-        // An uncertain reserve must recover without restarting streaming.
-        // A lost successful response is not proof that the quota was rejected.
+        // Una reserva en duda debe recuperarse sin reiniciar streaming: perder una
+        // respuesta exitosa no prueba que la cuota se haya rechazado.
         {
             TempDir live_temp;
             const auto ffmpeg = live_temp.path / "fake_ffmpeg_live.sh";
@@ -380,7 +380,7 @@ int main() {
                 }
             }
             {
-                // Reject pending reserves, but allow compensation for charges that already committed.
+                // Rechaza reservas pendientes, pero deja devolver lo que ya se había cobrado.
                 tecflix::VideoService videos(root, 1, tecflix::FfmpegTranscoder("/nonexistent"),
                                             validator, client);
                 require(charged.usage() == 0, "Missing sources are compensated on restart");
@@ -411,7 +411,7 @@ int main() {
                 queue_quota = std::make_shared<tecflix::QuotaClient>(
                     "127.0.0.1", users_for_queue.port, "test-service-secret");
             }
-            // A paused worker pool makes saturation deterministic.
+            // Con los trabajadores en pausa, llenar la cola es determinista.
             tecflix::VideoService videos(saturated.path, 0, tecflix::FfmpegTranscoder("/nonexistent"),
                                          validator, queue_quota);
             RunningStreaming running(videos);

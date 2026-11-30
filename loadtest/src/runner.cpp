@@ -1,3 +1,4 @@
+// Usuarios virtuales que generan la carga de una etapa (ver runner.hpp).
 #include "tecflix/loadtest/runner.hpp"
 
 #include <httplib.h>
@@ -49,6 +50,8 @@ void RequireReadOnlyConfig(const WorkloadConfig& config) {
     }
 }
 
+// Login de preparación (una vez, antes de la etapa): devuelve el token y el id de usuario
+// que usa read_only_journey. Lanza si falla, porque sin cuenta no hay prueba válida.
 std::pair<std::string, std::string> Login(httplib::Client& client,
                                          const WorkloadConfig& config) {
     const Json body = {{"username", config.username}, {"password", config.password}};
@@ -82,6 +85,7 @@ httplib::Headers AuthHeaders(const std::string& token) {
             {"Authorization", "Bearer " + token}};
 }
 
+// Hace una petición, mide cuánto tardó y la anota en las métricas de su ruta.
 class RequestRecorder {
 public:
     explicit RequestRecorder(MetricsCollector& metrics) : metrics_(metrics) {}
@@ -149,6 +153,7 @@ private:
     MetricsCollector& metrics_;
 };
 
+// Nombre del primer segmento ("segment_00000.ts") que aparece en la playlist HLS.
 std::string FindSegment(const std::string& playlist) {
     static const std::regex segment_pattern(
         R"((?:^|/)(segment_[0-9]{5}\.ts)$)");
@@ -168,6 +173,9 @@ std::string FindSegment(const std::string& playlist) {
     return {};
 }
 
+// Una vuelta del recorrido de un usuario que mira un video: perfil, cuota, catálogo,
+// metadata del video, estado, playlist y un segmento. keep_running se consulta entre
+// peticiones para cortar justo al vencer la etapa.
 void RunReadOnlyJourney(const WorkloadConfig& config, const std::string& token,
                        const std::string& user_id, httplib::Client& users,
                        httplib::Client& metadata, httplib::Client& streaming,
