@@ -50,8 +50,8 @@ namespace tecflix::telemetry {
             return kKeepAll;
         }
         char* end = nullptr;
-        const double ratio = std::strtod(text.c_str(), &end);
-        const bool fully_parsed = end != nullptr && *end == '\0';
+        const double ratio = std::strtod(text.c_str(), &end);   // strtod siempre fija `end`
+        const bool fully_parsed = *end == '\0';
         // !(a <= b) también descarta NaN, que no cumple ninguna comparación.
         if (!fully_parsed || !(ratio >= 0.0) || !(ratio <= 1.0)) {
             return kKeepAll;

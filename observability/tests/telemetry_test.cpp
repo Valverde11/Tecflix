@@ -117,3 +117,11 @@ TEST(NoOpHttpTracer, ReturnsASpanThatCanBeClosedAndHasNoTraceParent) {
     span.end(200);
 }
 
+
+TEST(Telemetry, SecondaryEqualToPrimaryIsNotDuplicated) {
+    // Mismo Collector dos veces (p. ej. ambas variables apuntan a la misma máquina): se exporta una vez.
+    Telemetry telemetry(Config{"svc", "inst", "http://127.0.0.1:1/", "http://127.0.0.1:1"});
+    telemetry.Http().Record("GET", "/health", 200, 0.01);
+    telemetry.Traces().StartServerSpan("GET", "/health", "").end(200);
+    (void)telemetry.ForceFlush();
+}

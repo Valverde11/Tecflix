@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -103,26 +104,32 @@ namespace tecflix::telemetry {
             return urls;
         }
 
-        // Lee y escribe solo el encabezado "traceparent" (W3C Trace Context).
-        class TraceParentCarrier final : public opentelemetry::context::propagation::TextMapCarrier {
+        // Encabezados W3C Trace Context ("traceparent" y, si hubiera, "tracestate") que el
+        // propagador lee y escribe. Los servicios solo reenvían "traceparent".
+        class TraceContextCarrier final : public opentelemetry::context::propagation::TextMapCarrier {
             public:
-                explicit TraceParentCarrier(std::string traceparent = {})
-                    : traceparent_(std::move(traceparent)) {}
+                explicit TraceContextCarrier(const std::string& traceparent = {}) {
+                    headers_[kTraceParentHeader] = traceparent;
+                }
 
                 nostd::string_view Get(nostd::string_view key) const noexcept override {
-                    return key == kTraceParentHeader ? nostd::string_view(traceparent_)
-                                                     : nostd::string_view{};
+                    const auto it = headers_.find(std::string(key.data(), key.size()));
+                    return it == headers_.end() ? nostd::string_view{}
+                                                : nostd::string_view(it->second);
                 }
 
                 void Set(nostd::string_view key, nostd::string_view value) noexcept override {
-                    if (key == kTraceParentHeader) traceparent_.assign(value.data(), value.size());
+                    headers_[std::string(key.data(), key.size())] = std::string(value.data(), value.size());
                 }
 
-                const std::string& TraceParent() const { return traceparent_; }
+                std::string TraceParent() const {
+                    const auto value = Get(kTraceParentHeader);
+                    return std::string(value.data(), value.size());
+                }
 
             private:
                 static constexpr const char* kTraceParentHeader = "traceparent";
-                std::string traceparent_;
+                std::map<std::string, std::string> headers_;
         };
 
         class OtelHttpTracer final : public HttpTracer {
@@ -134,7 +141,7 @@ namespace tecflix::telemetry {
                                            const std::string& incoming_traceparent) override {
                     trace_api::propagation::HttpTraceContext propagator;
                     opentelemetry::context::Context empty;
-                    const TraceParentCarrier incoming(incoming_traceparent);
+                    const TraceContextCarrier incoming(incoming_traceparent);
                     // Si el encabezado falta o es inválido, el contexto queda sin padre y el
                     // span empieza una traza nueva.
                     trace_api::StartSpanOptions options;
@@ -147,7 +154,7 @@ namespace tecflix::telemetry {
                         {"http.route", nostd::string_view(route.data(), route.size())},
                     }, options);
 
-                    TraceParentCarrier outgoing;
+                    TraceContextCarrier outgoing;
                     auto with_span = trace_api::SetSpan(empty, span);
                     propagator.Inject(outgoing, with_span);
 
