@@ -33,12 +33,13 @@ Config Config::FromEnvironment(const EnvironmentReader& read_variable) {
   const auto port_text = read_variable("PORT");
   const auto data_directory = read_variable("DATA_DIR");
   const auto cors_origin = read_variable("CORS_ORIGIN");
+  const auto auth_secret = RequireSecret(read_variable, "AUTH_SECRET");
+  const auto service_secret = RequireSecret(read_variable, "SERVICE_SECRET");
 
   return Config(port_text ? ParsePort(*port_text) : kDefaultPort,
                 data_directory.value_or(kDefaultDataDirectory),
                 cors_origin.value_or(kDefaultCorsOrigin),
-                RequireSecret(read_variable, "AUTH_SECRET"),
-                RequireSecret(read_variable, "SERVICE_SECRET"));
+                auth_secret, service_secret);
 }
 
 Config Config::FromProcessEnvironment() {
