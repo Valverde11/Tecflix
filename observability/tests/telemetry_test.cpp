@@ -125,3 +125,25 @@ TEST(Telemetry, SecondaryEqualToPrimaryIsNotDuplicated) {
     telemetry.Traces().StartServerSpan("GET", "/health", "").end(200);
     (void)telemetry.ForceFlush();
 }
+
+TEST(ResidentBytesFromStatm, MultipliesResidentPagesByPageSize) {
+    // Formato de /proc/self/statm: total residentes compartidas texto lib datos sucias.
+    const auto bytes = ResidentBytesFromStatm("1000 250 30 10 0 80 0\n", 4096);
+    ASSERT_TRUE(bytes.has_value());
+    EXPECT_EQ(*bytes, 250 * 4096);
+}
+
+TEST(ResidentBytesFromStatm, RejectsInvalidInput) {
+    EXPECT_FALSE(ResidentBytesFromStatm("1000 250", 0).has_value());       // página inválida
+    EXPECT_FALSE(ResidentBytesFromStatm("", 4096).has_value());            // archivo vacío
+    EXPECT_FALSE(ResidentBytesFromStatm("1000 abc", 4096).has_value());    // no numérico
+    EXPECT_FALSE(ResidentBytesFromStatm("1000 -5", 4096).has_value());     // negativo
+}
+
+#if defined(__APPLE__) || defined(__linux__)
+TEST(ReadProcessStats, ReportsCpuAndMemoryOfThisProcess) {
+    const ProcessStats stats = ReadProcessStats();
+    EXPECT_GE(stats.cpu_seconds, 0.0);
+    EXPECT_GT(stats.resident_bytes, 0);   // la prueba misma ocupa memoria
+}
+#endif

@@ -137,7 +137,8 @@ __pycache__/
 # ==========================================
 load-tests/results/
 load-tests/reports/
-performance/results/
+# performance/results/ SÍ se versiona: ahí queda la evidencia de las mediciones
+# (línea base V1, optimizaciones V2 y pruebas single contra dual) que pide el PDF.
 
 # Videos locales y artefactos multimedia de pruebas
 *.mp4

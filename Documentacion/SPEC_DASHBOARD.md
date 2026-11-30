@@ -170,7 +170,8 @@ Pruebas rápidas sin OpenTelemetry: `cmake -S observability -B observability/bui
 | Métricas con OpenTelemetry en el dashboard | **Hecho** para métricas HTTP (latencia, errores, tráfico) |
 | **Traces** | **Hecho**: span de servidor por petición en las tres APIs, propagación W3C streaming → metadata, pipeline Collector → Tempo y datasource/paneles en Grafana |
 | Salud de cada componente | **Parcial**: ahora existe un probe independiente para `sample-service`; faltan targets de las APIs reales y validación en runtime |
-| CPU y memoria, throughput de streaming | **Pendiente** |
+| CPU y memoria | **Hecho**: cada API publica `process.cpu.time` y `process.memory.usage` (Linux y macOS) y el dashboard tiene los paneles "CPU por instancia" y "Memoria por instancia" |
+| Throughput de streaming | **Pendiente** (bytes servidos por segundo) |
 | Integración con las APIs reales | **Pendiente**: ninguna API usa aún la librería |
 | Pruebas unitarias ≥ 90 % | **Medición local reportada** para los archivos de telemetría indicados; el nuevo workflow verifica el umbral en los archivos seleccionados |
 | CI en GitHub Actions | **Preparado en código**: existe workflow para tests y cobertura del módulo; pendiente confirmar el resultado de GitHub Actions y decidir CI de Windows |
@@ -197,7 +198,7 @@ Pruebas rápidas sin OpenTelemetry: `cmake -S observability -B observability/bui
 
 1. **Validar el nuevo probe de salud**: levantar Blackbox Exporter, `sample-service` y Prometheus; comprobar `probe_success=1`, detener el servicio y comprobar `0`; corregir el nombre `host.docker.internal` si el entorno local lo requiere.
 2. **Integrar una API real** cuando exista, siguiendo `observability/docs/integracion.md`; añadir su `/health` como target con `service_name` y `service_instance_id` y validar métricas reales.
-3. **Salud y recursos:** implementar métricas de uptime, memoria y CPU del proceso con una interfaz propia, implementaciones por sistema operativo (macOS, Linux, Windows) y pruebas con una versión falsa; añadir paneles de recursos.
+3. **Salud y recursos (hecho para CPU y memoria):** `observability/telemetry/src/process_stats.cpp` lee la CPU con `getrusage` y la memoria con `task_info` (macOS) o `/proc/self/statm` (Linux); las pruebas usan un lector falso. Pendiente opcional: uptime e implementación para Windows.
 4. **Instancia por defecto** = nombre del equipo (hostname), manteniendo IDs únicos entre las dos máquinas.
 5. **Traces (hecho):** pendiente opcional: spans hijos dentro de cada servicio (consulta a Mongo, PBKDF2) y propagación streaming → users en las operaciones de cuota.
 6. **Métricas de streaming** (bytes entregados, transcodificaciones, duración) cuando exista la API de streaming.
