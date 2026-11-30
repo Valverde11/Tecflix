@@ -79,4 +79,11 @@ if(BUILD_TESTING)
     add_executable(tecflix-loadtest-cli-tests tests/cli_test.cpp)
     target_link_libraries(tecflix-loadtest-cli-tests PRIVATE tecflix-loadtest-core)
     add_test(NAME TecflixLoadtestCli COMMAND tecflix-loadtest-cli-tests)
+
+    # Ninguna tarda más de ~1 min. Si una se cuelga, que falle en 5 min y no bloquee el
+    # job hasta el límite por defecto de CTest (25 min).
+    set_tests_properties(
+        TecflixLoadtestConfig TecflixLoadtestMetrics TecflixLoadtestRunner
+        TecflixLoadtestComparison TecflixLoadtestReport TecflixLoadtestCli
+        PROPERTIES TIMEOUT 300)
 endif()

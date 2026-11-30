@@ -255,6 +255,17 @@ StageResult WorkloadRunner::Run(const WorkloadConfig& config,
     }
     Clock::time_point deadline;
 
+    // La bandera se cambia con start_mutex tomado. Si no, un trabajador que acaba de ver
+    // `false` y todavía no se durmió pierde el notify_all y espera para siempre: el join
+    // de abajo nunca vuelve (era el cuelgue intermitente de las pruebas en CI).
+    const auto release_all = [&] {
+        {
+            std::lock_guard<std::mutex> lock(start_mutex);
+            release_workers.store(true, std::memory_order_release);
+        }
+        start_condition.notify_all();
+    };
+
     const auto worker = [&](std::uint32_t worker_index) {
         auto users = MakeClient(config.users);
         RequestRecorder requests(*worker_metrics[worker_index]);
@@ -300,15 +311,13 @@ StageResult WorkloadRunner::Run(const WorkloadConfig& config,
                         if (worker_error.empty()) worker_error = error.what();
                     }
                     stop_workers.store(true, std::memory_order_relaxed);
-                    release_workers.store(true, std::memory_order_release);
-                    start_condition.notify_all();
+                    release_all();
                 }
             });
         }
     } catch (const std::exception&) {
         stop_workers.store(true, std::memory_order_relaxed);
-        release_workers.store(true, std::memory_order_release);
-        start_condition.notify_all();
+        release_all();
         for (auto& thread : workers) {
             if (thread.joinable()) thread.join();
         }
@@ -317,8 +326,7 @@ StageResult WorkloadRunner::Run(const WorkloadConfig& config,
 
     const auto started = Clock::now();
     deadline = started + stage.duration;
-    release_workers.store(true, std::memory_order_release);
-    start_condition.notify_all();
+    release_all();
     std::this_thread::sleep_until(deadline);
     stop_workers.store(true, std::memory_order_relaxed);
     for (auto& thread : workers) thread.join();
