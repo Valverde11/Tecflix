@@ -137,6 +137,15 @@ __pycache__/
 # ==========================================
 load-tests/results/
 load-tests/reports/
+performance/results/
+
+# Videos locales y artefactos multimedia de pruebas
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.m4v
+*.webm
 
 # ==========================================
 # 12. Configuración local de herramientas
