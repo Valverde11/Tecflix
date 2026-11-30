@@ -1,5 +1,5 @@
-// Pruebas del tracker HTTP compartido. Se compilan dentro de las pruebas de users y de
-// metadata, porque cada servicio mide su propia cobertura de este encabezado.
+// Pruebas del tracker HTTP compartido por users, metadata y streaming. Se compilan en el
+// proyecto observability/ (ver su CMakeLists.txt) para no mezclar perfiles de cobertura.
 #include "shared/observability/http_metrics.hpp"
 
 #include <gtest/gtest.h>
