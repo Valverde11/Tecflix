@@ -66,6 +66,7 @@ Streaming persiste `upload_state.json` y archivos fuente/segmentos en el storage
 
 ## Estado de decisión
 
-- **Decisión del equipo en esta tarea:** no se autoriza modificar estado ni persistencia de Users o Streaming.
-- **Fase 4 acotada:** Users y Streaming se mantienen en una instancia; Metadata usa dos réplicas y Mongo compartido. La topología dual es **provisional, solo valida la herramienta** y no equivale al requisito de dos instancias por API.
-- **Pendiente:** elegir alternativas para Users y Streaming antes de afirmar HA dual o ejecutar una campaña que se presente como comparación completa single/dual.
+- **Users V2:** se elige PostgreSQL con Patroni como fuente de verdad compartida. El servicio ya implementa un repositorio PostgreSQL, transacciones de cuota idempotentes por `operationId`, selección de storage con `TECFLIX_USER_STORAGE=postgres` y conexión mediante parámetros libpq. El default `file` y el B-tree V1 permanecen sin cambios. El laboratorio Patroni actual mantiene sus miembros en un solo host, por lo que la decisión de backend no demuestra tolerancia a la pérdida física del host.
+- **Streaming V2:** no se habilita el balanceo de escrituras. La persistencia local, el lock global y los mapas en memoria no implementan fencing entre máquinas. El relevo queda pendiente hasta comprobar el mismo volumen desde ambos nodos, exclusión bidireccional y revocación del escritor aislado.
+- **Loadtest local:** Compose declara dos procesos de cada API para `login`/`read-only`, compartiendo los volúmenes del fixture. No cambiar datos, subir ni borrar mientras ambos grupos están activos. Esta topología sigue **provisional, solo valida la herramienta** y no representa HA.
+- **Pendiente operativo:** distribuir PostgreSQL/Patroni y MongoDB por dominios físicos independientes; validar URI/write concern de mayoría; probar NFS/storage con fencing; y disponer de un endpoint de entrada estable con redundancia real.

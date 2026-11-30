@@ -12,6 +12,21 @@ Se evaluaron cinco cambios de configuración independientes para las consultas q
 
 El 28-11-2026 se usó un Mac ARM64, un proceso instrumentado de metadata, MongoDB 8.0.34 con directorio privado y caché WiredTiger de 0,25 GiB. Se sembraron 24 000 videos, de los cuales 16 000 eran públicos y 4 000 públicos con la etiqueta elegida. Se pidió la primera página de diez elementos. Cada par usa idéntico binario, conjunto de datos y carga. Hubo doce peticiones de calentamiento y cuatro clientes en bucle cerrado durante 1,5 s; se incluyó el tiempo de las respuestas en vuelo. Se hicieron tres pares, alternando el orden antes/después. La tabla muestra las medianas de las tres tasas y de los percentiles por corrida. El cuerpo de cada HTTP 200 debía tener el mismo SHA256 que el de referencia para esa consulta. La tasa solo cuenta respuestas correctas. No se muestrearon CPU ni RSS durante estas ventanas.
 
+## Auditoría contra el dashboard V1 · 2026-11-29
+
+El script `scripts/tecflix_v2_catalog_benchmark.py` define cinco patrones distintos en `QUERIES`: fecha pública, título público, autor público, etiqueta+fecha y etiqueta+título. Para cada patrón alterna el índice nombrado en `infraestructure/mongo-v2/catalog-indexes.json` y exige que el SHA256 del cuerpo HTTP coincida con la respuesta de referencia. Por tanto, las cinco filas anteriores son cinco casos de benchmark HTTP diferenciados; no son cinco series de Grafana.
+
+| Caso medido | Índice | Dimensión disponible en el dashboard V1 | ¿La métrica del dashboard lo respalda por separado? |
+|---|---|---|---|
+| Catálogo público por fecha | `public_date_id` | `GET /api/metadata/videos`, agregada por servicio/ruta | No: no hay label de sort ni índice. |
+| Catálogo público por título | `public_title_id` | La misma ruta agregada | No: no distingue `sort=title`. |
+| Catálogo público por autor | `public_author_id` | La misma ruta agregada | No: no distingue `sort=author`. |
+| Catálogo por etiqueta y fecha | `tag_date_id` | La misma ruta agregada | No: no expone el filtro `tag` ni el índice usado. |
+| Catálogo por etiqueta y título | `tag_title_id` | La misma ruta agregada | No: no distingue etiqueta, orden ni plan de Mongo. |
+
+El panel `Latencia p95 por servicio y ruta` y los histogramas de Prometheus agrupan por `service_name`/`http_route`; el catálogo queda como una sola ruta sin los query parameters ni el índice ganador. Los archivos `performance/results/after-o1/` a `after-o5/` sí contienen CSV comparativos `baseline-v1`, pero sus filas son escenarios generales (`journey_*`, `catalog_v8/v32`), no las cinco combinaciones `sort`/`tag` anteriores. No sirven para atribuir un efecto a cada índice.
+
+Conclusión de aceptación: hay cinco patrones de consulta distintos medidos directamente por el benchmark aislado, pero **0/5 tienen respaldo individual en una métrica/panel del dashboard V1**. La tabla numérica inicial es evidencia del harness HTTP en un fixture Mongo sintético, no evidencia atribuible a Grafana. El benchmark de índices no muestreó CPU/RSS y no se ejecutó de nuevo en este ciclo. El requisito de mejoras sustentadas por el dashboard queda **PARCIAL** hasta disponer de dimensiones observables por consulta o de evidencia equivalente aceptada por el equipo.
 ```bash
 python3 scripts/tecflix_v2_catalog_benchmark.py build/metadata-mongo/metadata-service \
   build/catalog-indexes-repeticion.json

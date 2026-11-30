@@ -1,14 +1,23 @@
-# Cierre técnico de Tecflix V2 · 28 de noviembre de 2026
+# Cierre técnico de Tecflix V2 · actualización 29 de noviembre de 2026
 
 Rama `V2_Single_Point_Failure`. [GitHub Actions V2 #7](https://github.com/Valverde11/Tecflix/actions/runs/46206071776) terminó en verde para `6db0861`, incluido `linux-arm64`. La VM verificó el manifiesto SHA256 del paquete extraído. La evidencia más reciente separa el failover real de usuarios entre equipos, la recuperación de streaming dentro de Ubuntu y el relevo pendiente de almacenamiento.
 
 | Objetivo | Estado | Evidencia verificable y condición pendiente |
 |---|---|---|
-| Usuarios Mac + Ubuntu | COMPLETO para caída de API | Registro en macOS, login en Ubuntu, cuota idempotente de 400 bytes, 6/6 por Ubuntu durante la caída y reincorporación del Mac. Login por HAProxy a los 4,785 s. [Evidencia](EVIDENCIA_USUARIOS_Y_STREAMING_HA.md) |
-| Streaming Mac + Ubuntu | PARCIAL | Ubuntu recuperó FFmpeg real, decodificó 320 cuadros y conservó el HLS y la cuota al volver el escritor. El control de identidad rechazó los discos separados. Falta una prueba positiva del volumen compartido, bloqueo bidireccional y fencing ante partición. [Evidencia](EVIDENCIA_USUARIOS_Y_STREAMING_HA.md) |
-| Infraestructura sin SPOF físico | BLOQUEADO | Mayoría MongoDB, Patroni-etcd, dos entradas y receptores de telemetría cuentan con pruebas de procesos. Faltan dominios independientes, disco replicado, entrada estable y observador externo. [Matriz y secuencia de aceptación](MATRIZ_SPOF_FISICOS.md) |
-| Cinco mejoras de rendimiento | COMPLETO en el laboratorio | Cinco índices independientes, 30 corridas sobre tráfico HTTP real, integridad de respuestas y elección con los cinco índices. Aplicarlos en otras bases es una operación posterior. [Resultados](RENDIMIENTO_5_MEJORAS.md) |
-| Entrega Linux ARM64 | PARCIAL en la VM | Actions publicó el paquete. Usuarios y streaming arrancaron y pasaron pruebas funcionales en Ubuntu 26.04.1. En esta VM, `ldd` del paquete compilado para 24.04 indicó que a metadata le faltan `libmongoc-1.0.so.0`, `libbson-1.0.so.0` y `libutf8proc.so.3`. No se instalaron bibliotecas. [Uso](README_BINARIOS_LINUX_ARM64.md) |
+| Users en dos nodos | PARCIAL | La evidencia histórica confirma failover de API entre macOS y una VM Ubuntu, pero ambos comparten host físico. Se elige PostgreSQL/Patroni como fuente V2 por el repositorio y la operación idempotente existentes; no se ha desplegado el backend en dos dominios físicos. V1 conserva `file`/B-tree por defecto. [Evidencia](EVIDENCIA_USUARIOS_Y_STREAMING_HA.md) |
+| Metadata en dos nodos | PARCIAL | Hay laboratorio de replica set y rutas de conexión configurables. La configuración de ejecución debe usar URI multi-host, `replicaSet`, `w=majority` y journal; no se validó en dos dominios físicos en esta sesión. |
+| Streaming en dos nodos | PENDIENTE | Recuperación de proceso dentro de Ubuntu está documentada. NFS no pasó aún prueba positiva de identidad y locking bidireccional; no hay fencing ante partición. No habilitar escrituras en dos instancias. [Evidencia](EVIDENCIA_USUARIOS_Y_STREAMING_HA.md) |
+| Entrada y SPOF físico | PENDIENTE | Mac y VM comparten energía/hipervisor; falta host independiente, segundo proxy con endpoint estable/VIP o balanceador externo, almacenamiento replicado y observador externo. [Matriz y aceptación](MATRIZ_SPOF_FISICOS.md) |
+| Cinco oportunidades de rendimiento | PARCIAL | Se documentan cinco índices y un benchmark HTTP sintético; el dashboard V1 no desglosa consultas/índices y no se midieron CPU/RSS en esas ventanas. No atribuir a Grafana mejoras por índice. [Resultados y límites](RENDIMIENTO_5_MEJORAS.md) |
+| Entrega Linux ARM64 | PARCIAL | Actions publicó un paquete en evidencia histórica. La VM reportó dependencias runtime faltantes para Metadata (`libmongoc`, `libbson`, `libutf8proc`); falta instalar/verificar el mecanismo de dependencias en el target ARM64. [Uso](README_BINARIOS_LINUX_ARM64.md) |
+
+## Diagnóstico local de este ciclo
+
+El 2026-11-29, en Linux x86_64, se compilaron loadtest, Streaming, Users, Metadata y Web. CTest local: Streaming 11/11; Users 275/276 (falla `UsersStartup`); Metadata Mongo 84/86 (fallan `MongoRepository` y `MetadataStartup` porque el fixture invoca `mongod`, ausente en PATH); loadtest 6/6 antes de la ampliación de p99. La web pasó lint/build y 310/310 Vitest. Playwright no inició por falta de Chromium.
+
+Cobertura de líneas medida en builds LLVM aislados: Users 88.54% (modo B-tree, 275 tests; `UsersStartup` excluido del perfil); Metadata 88.50% (modo memoria, sin Mongo); Streaming 90.82%; Web 97.72%. Loadtest antes de los cambios actuales: líneas 97.00%, funciones 100.00%, regiones 96.50%, branches 89.49%; el gate de branches falla. Evidencia local y logs ignorados por Git: `build/diagnostico.md` y `build/diagnostic/`.
+
+Compose dual se amplió a dos procesos por API para pruebas locales de `login`/`read-only`; `docker compose config -q` pasó. No se levantó y no se ejecutó carga real. La etiqueta provisional se conserva porque comparte Mongo/volúmenes en un solo host y no coordina escrituras.
 
 ## Bitácora de la fase anterior a 6db0861
 

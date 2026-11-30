@@ -4,11 +4,13 @@ Esta guía describe la implementación C++ de pruebas de carga en `loadtest/`, s
 
 ## 1. Estado actual
 
-**Implementado:** CLI C++17 `tecflix-loadtest`, escenarios `login` y `read-only`, perfiles `smoke`, `fixed` y `capacity`, medición por ruta y reportes JSON/CSV. El runner compara dos conjuntos de URLs proporcionadas como `single` y `dual`. Hay seis tests CTest para configuración, métricas, runner, comparación, reportes y argumentos del CLI. El workflow raíz los ejecuta tanto en el job de Streaming como en el job dedicado de loadtest con cobertura LLVM. El CLI restringe `smoke` a hosts locales/privados incluso si un host externo aparece en la allowlist; `fixed` y `capacity` conservan la allowlist para entornos autorizados.
+**Implementado:** CLI C++17 `tecflix-loadtest`, escenarios `login` y `read-only`, perfiles `smoke`, `fixed` y `capacity`, comparación pareada y reportes JSON/CSV con p50/p95/p99 y throughput de respuestas válidas. Hay seis CTest. La última cobertura completa anterior a estos cambios dio 97.00% líneas, 100.00% funciones, 96.50% regiones y 89.49% branches; el gate de branches falla. Los tests focales actuales de Config y Report pasan 2/2; suite completa/cobertura pendientes de repetir.
 
-**Fase 4 validada por el equipo:** Compose/Dockerfiles y Nginx locales para single y una topología dual parcial. Single ejecuta una instancia de cada API; dual ejecuta dos Metadata con Mongo compartido, pero mantiene una instancia de Users y Streaming. La comparación y sus archivos JSON/CSV llevan la marca **“provisional, solo valida la herramienta”**; no equivale al requisito dual de dos instancias por API.
+**Requerido, pendiente:** escenarios independientes `catalog`, `playback` y `upload`; rampa 1/8/32/64/128; p99, throughput de respuestas válidas y datos CPU/RAM por ventana. No se ejecutaron campañas single/dual en este ciclo.
 
-**Pendiente:** la decisión 9 está **bloqueada: requiere decisión de diseño del equipo** antes de duplicar Users o Streaming; confirmar la primera ejecución remota del job de cobertura; ejecutar campañas reales y conservar sus datos. Los límites locales son hasta 200 VUs para `read-only` y 50 para `login`; `capacity` completa el par `single`/`dual` y para por los umbrales configurados. No se han registrado resultados reales de despliegues V1/V2.
+**Topología:** Compose dual declara dos procesos por API y `docker compose config -q` pasó. No se levantó. Sigue **“provisional, solo valida la herramienta”** porque comparte un host, Mongo standalone y volúmenes locales sin coordinación de escrituras.
+
+**Pendiente:** Users V2 requiere PostgreSQL/Patroni compartido; Streaming necesita almacenamiento común, exclusión y fencing. La campaña de upload exige datos y cuota desechables. CPU/RAM se deben recoger con un agente externo identificado. No se han registrado resultados nuevos de despliegues V1/V2.
 
 El PDF V2 pide encontrar límites mediante carga/estrés concurrente y comparar uno contra dos servidores: observar cuándo se afecta el rendimiento y cuándo se rechazan solicitudes. El harness es C++ nativo (no k6); el dashboard puede aportar evidencia complementaria, pero no es requisito para compilar o ejecutar el generador.
 
@@ -16,29 +18,31 @@ El PDF V2 pide encontrar límites mediante carga/estrés concurrente y comparar 
 
 | Componente | Responsabilidad actual | Motivo para incluirlo en pruebas |
 |---|---|---|
-| API de Usuarios | `single` y `dual` URL requeridas para ambos escenarios | En `read-only`: preparación de login, perfil y cuota. En `login`: recibe las autenticaciones medidas. |
+| API de Usuarios | URLs single/dual para login y lectura | En upload, la cuota debe ser idempotente y su reserva se verifica antes/después. |
 | API de Metadata | URLs `single` y `dual`, requeridas para `read-only` | Consulta catálogo paginado y detalle del video de prueba. |
 | API de Streaming | URLs `single` y `dual`, requeridas para `read-only` | Consulta estado, manifiesto HLS y un segmento de un video ya listo. |
 | Topología dual | La proporciona el equipo por medio de las URLs `dual` (por ejemplo, balanceador hacia dos instancias) | El runner no crea balanceadores, despliegues, replicación de datos ni storage. |
-| Métricas del runner | Agregadas dentro del proceso C++ | Mide cantidad, códigos HTTP, fallos y latencia por ruta; resume throughput, p50, p95 y respuestas 429/503. No recolecta CPU/RAM del servidor ni consulta Prometheus automáticamente. |
+| Métricas del runner | Agregadas dentro del proceso C++ | Mide solicitudes, respuestas válidas, códigos, fallos, p50/p95/p99 y 429/503. No recolecta CPU/RAM ni consulta Prometheus. |
 
 Las topologías, cuentas de prueba y video deben estar preparados por el equipo antes de correr el programa. Las URLs deben apuntar a orígenes HTTP sin rutas ni credenciales.
 
 ## 3. Cómo se interpretará una ejecución
 
-**Implementado:** `smoke` ejecuta una etapa con 1 usuario virtual; `fixed` mantiene el máximo configurado; `capacity` recorre niveles crecientes (1, 5, 10, 20, 40, 80, 120, 160, 200), recortados al máximo configurado y sin duplicados. Los topes son 200 VUs en `read-only` y 50 en `login`; cada etapa dura entre 1 y 300 segundos. El valor predeterminado de duración es 10 s (30 s en `capacity`). No son metas de desempeño.
+**Implementado hoy:** `smoke` usa 1 VU; `capacity` usa la rampa 1, 8, 32, 64, 128, 160, 200 y topes de 200 para `read-only`, 128 para `login`.
+
+**Carga no ejecutada:** la rampa está configurada, pero no se ha medido contra servicios single/dual. Cada etapa dura 1–300 s y `--max-vus` limita el máximo.
 
 El runner ejecuta las dos configuraciones de forma secuencial con igual carga y alterna cuál inicia primero entre etapas. En `capacity`, completa el par `single`/`dual` del nivel y se detiene si cualquiera supera estrictamente `--max-failure-percent` o `--max-p95-ms`. Defaults: 1% de fallos y 2000 ms p95. El porcentaje acepta 0–100 inclusive; p95 debe ser finito y no negativo. `comparison.json` indica si se detuvo, índice de etapa, VUs, límites y criterios por topología. `--cooldown-seconds` acepta 0–300 s; el predeterminado es 15 s para `capacity` y 0 s para otros perfiles.
 
-Los fallos incluyen errores de red, respuestas no 2xx y respuestas exitosas con contenido que no satisface la validación del escenario. `rejected_requests` cuenta específicamente respuestas HTTP 429 y 503; el primer fallo observado puede ser otro estado o un error de red. El p50/p95 se estima con histogramas exponenciales por buckets y no es una medición de precisión arbitraria.
+Los fallos incluyen errores de red, respuestas no 2xx y contenido inválido. El throughput de éxito debe excluir toda respuesta fallida. `rejected_requests` cuenta 429/503. El reporte actual no contiene p99 ni telemetría de CPU/RAM.
 
 ## 4. Seguridad y repetibilidad
 
 - Ejecutar únicamente contra servicios propios/locales o un entorno de prueba autorizado. Los hosts privados o locales se aceptan por defecto; un hostname externo debe figurar exactamente en `LOADTEST_ALLOWED_HOSTS`.
 - **Restricción implementada en CLI; validación local pendiente:** `smoke` solo acepta hosts locales/privados y rechaza hosts externos aunque estén en `LOADTEST_ALLOWED_HOSTS`. `fixed` y `capacity` sí admiten hosts externos incluidos exactamente en esa allowlist, con autorización explícita del entorno.
 - No se permite HTTPS en esta versión del parser de destino; las URL con credenciales, rutas, queries o fragmentos se rechazan.
-- `read-only` no modifica registros; requiere credenciales de una cuenta existente y video existente listo en ambas topologías. El escenario `login` sí genera operaciones de autenticación.
-- No guardar credenciales, tokens ni reportes voluminosos en Git. La ruta recomendada para resultados es `load-tests/results/`.
+- `read-only` no modifica registros. `upload` todavía no es un escenario del runner; cualquier futura implementación requiere cuentas, Mongo, almacenamiento y cuotas desechables, más comprobación de limpieza.
+- No guardar credenciales, tokens ni reportes voluminosos en Git. Resultados crudos van a `performance/results/`, excluido por `.gitignore`.
 - Usar límites del generador conservadores y ejecutar pruebas únicamente cuando el destino y el volumen de carga estén verificados.
 
 ## 5. Construcción y ejecución
@@ -98,7 +102,7 @@ build/loadtest/tecflix-loadtest \
   --dual-metadata-url http://127.0.0.1:8182 \
   --dual-streaming-url http://127.0.0.1:8183 \
   --scenario read-only --profile smoke --max-vus 1 --stage-seconds 10 \
-  --output load-tests/results
+  --output performance/results
 ```
 
 El escenario `login` solo requiere las URLs de Usuarios `single` y `dual`; no se le pasan metadata, streaming ni `LOADTEST_VIDEO_ID`:
@@ -108,12 +112,12 @@ build/loadtest/tecflix-loadtest \
   --single-users-url http://127.0.0.1:8081 \
   --dual-users-url http://127.0.0.1:8181 \
   --scenario login --profile smoke --stage-seconds 10 \
-  --output load-tests/results
+  --output performance/results
 ```
 
 Ajustar deliberadamente `--profile`, `--max-vus`, `--stage-seconds`, `--cooldown-seconds`, `--max-failure-percent` y `--max-p95-ms` a la capacidad segura del entorno. Las corridas `smoke` son solo locales/privadas; el parser rechaza hosts externos incluso si están en la allowlist. Para `fixed` y `capacity`, los destinos externos requieren `LOADTEST_ALLOWED_HOSTS` con el hostname exacto y autorización previa.
 
-Cada ejecución crea un subdirectorio `run-<UTC timestamp>` dentro de `--output` con `comparison.json` y `comparison.csv`. JSON contiene configuración, métricas por etapa/ruta, diferencias entre topologías y primer nivel con fallos. CSV permite comparar solicitudes, errores, rechazos, throughput, p50/p95 y cambios porcentuales.
+Cada ejecución crea un subdirectorio `run-<UTC timestamp>` con JSON/CSV de solicitudes, errores, rechazos, throughput total y exitoso, p50/p95/p99 y cambios. CPU/RAM se deben guardar como series externas asociadas a la ventana; el runner no las recoge.
 
 La suite CTest incluye `TecflixLoadtestConfig`, `TecflixLoadtestMetrics`, `TecflixLoadtestRunner`, `TecflixLoadtestComparison`, `TecflixLoadtestReport` y `TecflixLoadtestCli`: cubre configuración/URLs/perfiles, histogramas y fallos, escenarios HTTP simulados, comparación, reportes JSON/CSV y argumentos. Se añadieron casos para límites IPv4/IPv6 y errores exactos de configuración/CLI; validaciones y cortes temporales del recorrido HTTP; estados y playlists inválidas; reportes vacíos y baseline cero; percentiles, umbrales y cooldowns. El workflow raíz tiene un job dedicado que instala `nlohmann-json`, compila loadtest y ejecuta solo esos tests CTest en macOS con cobertura LLVM. `TECFLIX_COVERAGE=ON` requiere Clang e instrumenta el core y sus consumidores con `-fprofile-instr-generate` y `-fcoverage-mapping`; el job combina `.profraw`, exporta JSON con `llvm-cov`, aplica mínimo 90% con `observability/scripts/check_coverage.py` y sube `coverage.json` como artefacto por 7 días. CI no levanta servicios ni ejecuta carga real. La primera ejecución remota del job aún no está validada.
 
@@ -185,16 +189,16 @@ llvm-cov show ./tecflix-loadtest-config-tests \
 
 ## 6. Topologías locales provisionales
 
-La definición, los riesgos de estado y las alternativas para dual completa están en [OPCIONES_HA_USERS_STREAMING.md](OPCIONES_HA_USERS_STREAMING.md). La decisión 9 permanece **bloqueada: requiere decisión de diseño del equipo**; no se modifica la persistencia de Users (archivo binario con árbol B en disco) ni el estado de Streaming. **No modificar ni borrar datos mientras single y dual estén levantados:** comparten los volúmenes de Users y Streaming sin coordinación entre procesos. En esta comparación solo se permiten `login` y `read-only` contra una cuenta y un video listo, sembrados antes de iniciar la topología dual. No subir, borrar, transcodificar ni cambiar cuotas/metadata.
+La estrategia V2 de Users es PostgreSQL/Patroni; el default V1 de archivo binario/B-tree no cambia. El Compose de loadtest es un fixture local y mantiene esos volúmenes compartidos. **No modificar ni borrar datos mientras single y dual estén levantados:** Users y Streaming no tienen coordinación interproceso para escrituras. La carga permitida es únicamente `login` y `read-only` contra fixtures preparados. No subir, borrar, transcodificar ni cambiar cuotas/metadata.
 
 Puertos publicados solo en loopback:
 
 | Topología | Users | Metadata | Streaming | Mongo |
 |---|---:|---:|---:|---|
 | Single | 8081 | 8082 | 8083 | solo red Docker |
-| Dual provisional | 8181 | 8182 | 8183 | el mismo contenedor iniciado por Compose single |
+| Dual provisional | 8181 | 8182 | 8183 | el mismo contenedor Mongo standalone iniciado por Compose single |
 
-Las comprobaciones de Compose consultan `/health` activamente. Nginx usa healthchecks pasivos (`max_fails` y `fail_timeout`); no incluye el módulo comercial de health checks activos. Metadata apunta al mismo MongoDB y en dual escala por `METADATA_REPLICAS` (2 por defecto). Users y Streaming quedan con una sola instancia en ambas configuraciones.
+Las comprobaciones de Compose consultan `/health`; Nginx usa healthchecks pasivos. Dual declara explícitamente `users-1/2`, `metadata-1/2` y `streaming-1/2`, todos en el mismo host/volúmenes. Mongo sigue siendo un proceso standalone compartido. El archivo pasa `docker compose config -q`, pero no se ha levantado ni acepta escrituras concurrentes.
 
 Mantén la misma terminal para que los secretos estén disponibles a los dos proyectos. No guardes estos valores en archivos versionados:
 
@@ -215,7 +219,7 @@ docker compose -p tecflix-loadtest-single \
 
 docker compose -p tecflix-loadtest-dual \
   -f deploy/loadtest/docker-compose.dual.yml config -q
-METADATA_REPLICAS=2 docker compose -p tecflix-loadtest-dual \
+docker compose -p tecflix-loadtest-dual \
   -f deploy/loadtest/docker-compose.dual.yml up -d --build
 docker compose -p tecflix-loadtest-dual \
   -f deploy/loadtest/docker-compose.dual.yml ps
@@ -225,7 +229,7 @@ for port in 8081 8082 8083 8181 8182 8183; do
 done
 ```
 
-Ambas topologías usan los mismos Dockerfiles, variables de entorno, volúmenes nombrados y Mongo. La única variación intencional de cantidad de procesos es Metadata: 1 en single y 2 por defecto en dual. Nginx publica single en 8081–8083 y dual en 8181–8183 para que el ejecutable pueda ejecutar ambas configuraciones pareadas.
+Ambas topologías usan los mismos Dockerfiles, variables de entorno, volúmenes nombrados y Mongo. Single tiene un proceso por API; dual declara dos por API. Nginx publica single en 8081–8083 y dual en 8181–8183. Esta duplicación local solo permite ejercitar login/read-only y no constituye failover físico.
 
 Ejemplo `smoke` read-only contra las dos entradas locales (sustituye los datos de la cuenta/video por los del fixture ya preparado):
 
@@ -242,7 +246,7 @@ build/loadtest/tecflix-loadtest \
   --dual-metadata-url http://127.0.0.1:8182 \
   --dual-streaming-url http://127.0.0.1:8183 \
   --scenario read-only --profile smoke --stage-seconds 10 \
-  --output load-tests/results
+  --output performance/results
 ```
 
 Este resultado y cualquier JSON/CSV generado por el harness se etiqueta **“provisional, solo valida la herramienta”**. No lo presentes como evidencia de rendimiento de una arquitectura V2 dual completa. Detén dual antes de single. `down` conserva los datos; `down -v` elimina fixtures y Mongo:
@@ -287,13 +291,13 @@ Para los comandos `read-only`, exporta el ID real de un video `ready`, de 32 car
 export LOADTEST_VIDEO_ID='ID_REAL_DE_32_CARACTERES_HEXADECIMALES'
 ```
 
-El texto `ID_REAL_DE_32_CARACTERES_HEXADECIMALES` es un marcador y no es un ID válido: reemplázalo antes de ejecutar. No se imprime ni se registra la contraseña. Mantén JSON, CSV, capturas y notas locales bajo `load-tests/results/`, ruta excluida de Git.
+El texto `ID_REAL_DE_32_CARACTERES_HEXADECIMALES` es un marcador y no es un ID válido: reemplázalo antes de ejecutar. No se imprime ni se registra la contraseña. Mantén JSON, CSV, capturas y notas locales bajo `performance/results/`, ruta excluida de Git.
 
 Registra el entorno una vez por campaña, antes de correr perfiles. La salida no incluye variables de credenciales:
 
 ```bash
 CAMPAIGN_UTC="$(date -u +%Y%m%dT%H%M%SZ)"
-mkdir -p load-tests/results/grafana
+mkdir -p performance/results/grafana
 {
   printf 'campaign_utc=%s\n' "$CAMPAIGN_UTC"
   printf 'commit='
@@ -316,10 +320,10 @@ mkdir -p load-tests/results/grafana
   printf 'compose_dual:\n'
   docker compose -p tecflix-loadtest-dual \
     -f deploy/loadtest/docker-compose.dual.yml ps
-} > "load-tests/results/environment-${CAMPAIGN_UTC}.txt" 2>&1
+} > "performance/results/environment-${CAMPAIGN_UTC}.txt" 2>&1
 ```
 
-Anota además, sin secretos: referencia de la cuenta/video fixture, `METADATA_REPLICAS=2`, etiquetas e imágenes de servicios, fecha/hora UTC de inicio y fin de cada invocación, escenario, perfil, `max-vus`, duración, cooldown, umbrales, commit y ruta exacta del reporte. El JSON contiene `profile`, `scenario`, destinos, etapas, concurrencia, métricas, `capacity_stop` y `comparison_status`; conserva juntos `comparison.json` y `comparison.csv` de cada directorio `run-*`. No edites los archivos crudos. Si cambias cualquier parámetro, anota el cambio antes de mirar resultados.
+Anota además, sin secretos: referencia de la cuenta/video fixture, conteo de procesos 1x1x1 o 2x2x2, etiquetas e imágenes, fechas UTC, escenario, perfil, `max-vus`, duración, cooldown, umbrales, commit y ruta del reporte. El JSON contiene `profile`, `scenario`, destinos, etapas, concurrencia, métricas, `capacity_stop` y `comparison_status`; conserva juntos `comparison.json` y `comparison.csv` de cada `run-*`. No edites los archivos crudos. Si cambias un parámetro, anótalo antes de mirar resultados.
 
 Usa una fila por invocación; duplica la plantilla para las seis corridas y no pongas credenciales, tokens ni el ID del video:
 
@@ -345,7 +349,7 @@ run_login() {
     --max-vus "$max_vus" --stage-seconds "$stage_seconds" \
     --cooldown-seconds "$cooldown_seconds" \
     --max-failure-percent 1 --max-p95-ms 2000 \
-    --output load-tests/results
+    --output performance/results
 }
 
 run_read_only() {
@@ -361,7 +365,7 @@ run_read_only() {
     --max-vus "$max_vus" --stage-seconds "$stage_seconds" \
     --cooldown-seconds "$cooldown_seconds" \
     --max-failure-percent 1 --max-p95-ms 2000 \
-    --output load-tests/results
+    --output performance/results
 }
 
 run_timed() {
@@ -384,11 +388,11 @@ run_timed read-only-fixed run_read_only fixed 20 10 0
 run_timed read-only-capacity run_read_only capacity 20 30 15
 ```
 
-`read-only` necesita una cuenta y un video listo accesibles desde ambas entradas; solo hace el recorrido de lectura definido en la sección 3. No subas, borres ni transcodifiques videos durante esta campaña. `login` ejercita autenticaciones repetidas. La ejecución es local, pero seguirá etiquetada **“provisional, solo valida la herramienta”** en JSON/CSV porque la entrada dual no duplica Users ni Streaming.
+`read-only` necesita una cuenta y un video listo accesibles desde ambas entradas; solo hace el recorrido de lectura definido en la sección 3. No subas, borres ni transcodifiques videos durante esta campaña. `login` ejercita autenticaciones repetidas. La ejecución local dual conserva la marca **“provisional, solo valida la herramienta”**: declara dos procesos por API, pero comparte estado local sin coordinación y no representa dos máquinas.
 
 ### 7.3 Capturas de Grafana
 
-Dashboard: `http://localhost:3000/d/tecflix-system/tecflix-system-overview`. Para cada invocación pareada, selecciona el rango UTC que cubra su inicio y fin, deja anotados los filtros Servicio/Instancia y conserva capturas de estos paneles cuando tengan datos: `Solicitudes por segundo por instancia`, `Latencia p95 por servicio y ruta`, `Tasa de errores 5xx por servicio`, `Solicitudes por código de estado`, `Salud de servicios (/health)` y `Blackbox Exporter`. Guarda imágenes en `load-tests/results/grafana/` con nombres `UTC_COMMIT_ESCENARIO_PERFIL_PANEL.png`, por ejemplo `20261128T120000Z_a1b2c3d_login_capacity_latencia-p95-ruta.png`; sustituye los valores de ejemplo por los reales y anota `sin-datos` cuando el panel no tenga serie.
+Dashboard: `http://localhost:3000/d/tecflix-system/tecflix-system-overview`. Para cada invocación pareada, selecciona el rango UTC que cubra su inicio y fin, deja anotados los filtros Servicio/Instancia y conserva capturas de los paneles cuando tengan datos. Guarda imágenes en `performance/results/grafana/`; anota `sin-datos` cuando el panel no tenga serie.
 
 Limitación de observabilidad de esta topología: el Prometheus actual consulta health solo en 8081–8083 (single), no en los puertos dual 8181–8183. Además, los Dockerfiles de carga compilan las APIs con telemetría real desactivada. Por tanto, el dashboard actual no ofrece una comparación métrica de requests single/dual para estas imágenes. Captura los paneles solo como contexto; anota `sin datos` cuando corresponda, no lo conviertas en cero. La fuente cuantitativa del harness son los JSON/CSV; las métricas de Grafana son correlativas y no demuestran causalidad.
 
